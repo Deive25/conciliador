@@ -1,0 +1,4 @@
+* text=auto
+
+# Scripts de shell sempre com LF: um CR no fim da linha quebra o bash (Git Bash no Windows e ubuntu).
+*.sh text eol=lf

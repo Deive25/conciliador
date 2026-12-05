@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Conciliador.Dominio/Conciliador.Dominio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Conciliador.Testes.Unidade/Conciliador.Testes.Unidade.csproj" />
+  </Folder>
+</Solution>
