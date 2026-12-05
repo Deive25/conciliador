@@ -6,7 +6,7 @@ Status: aceita · Incremento 1.1 · 2026-12-04
 O Conciliador tem regras de domínio que precisam de testes rápidos e sem banco (vencimento, casamento das vendas com as transações). Ao mesmo tempo, o processamento da fila precisa rodar no Worker do Compose e, no deploy gratuito, dentro da API: o Render cobra pelo *Background Worker*.
 
 ## Decisão
-- **`Dominio`** não depende de nada (nem EF Core, nem ASP.NET). As regras são testadas em `Testes.Unidade`, sem Docker.
+- **`Dominio`** não depende de nada (nem EF Core, nem ASP.NET) (ajustado pelo ADR 0003: a única dependência é o CsvHelper, para ler os arquivos). As regras são testadas em `Testes.Unidade`, sem Docker.
 - **`Processamento`** guarda o EF Core, o `DbContext`, as migrações e o processador de trabalhos. A API e o Worker o compartilham, então há um só código para os dois.
 - **`Api`** usa Minimal APIs, e não controllers: neste projeto há poucas rotas, e cada uma cabe num grupo de arquivos pequeno. (O C1 já mostra os controllers.)
 - **`Worker`** é só um *host* que chama `AddProcessamento` e roda.

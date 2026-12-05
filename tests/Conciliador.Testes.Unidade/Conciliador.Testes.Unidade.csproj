@@ -10,6 +10,10 @@
     <ProjectReference Include="..\..\src\Conciliador.Dominio\Conciliador.Dominio.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Os arquivos de exemplo ficam em exemplos/, na raiz, e são copiados para a saída dos testes. -->
+    <None Include="..\..\exemplos\*.csv" Link="exemplos\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
