@@ -217,7 +217,7 @@ Ela também mostra o contrato, só para leitura, com um link para editá-lo no S
   Cada venda e cada parcela guardam a importação que a gravou por último, para a regra "a mais nova vence".
 - **Fila:** o processador pega o trabalho pendente mais antigo com `SELECT … FOR UPDATE SKIP LOCKED LIMIT 1`, dentro da transação do próprio trabalho. Dois processadores nunca pegam o mesmo trabalho. Sem trabalho, ele consulta de novo a cada 2 s. Uma conciliação é pulada enquanto houver importação pendente criada antes dela.
 - **Onde roda:** a fila e os processadores ficam no projeto `Processamento`. O `Worker` é um *host* que só roda o processador. A API o liga por configuração (`Processamento:NaApi=true`) no deploy; no Compose, ele fica desligado na API e roda no Worker.
-- **Migrations:** do EF Core, aplicadas só na subida da API (ADR do C1). No Compose, o Worker espera a API ficar saudável.
+- **Migrations:** do EF Core, aplicadas só na subida da API (ADR do C1). O Worker não aplica migrações: ele espera que as da API estejam em dia (ajuste do plano do 1.1, porque a imagem da API não tem `curl` para um *healthcheck*).
 - **Relógio:** um `TimeProvider` só, como no C1, para as datas do sistema e os testes.
 
 ## 7. Testes, desempenho e entrega
