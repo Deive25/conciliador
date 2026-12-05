@@ -73,9 +73,9 @@ internal static class LeitorCsv
             catch (MaxFieldSizeException)
             {
                 erroFatal = new ErroDeLeitura(
-                    parser.RawRow,
+                    ultimaLinha + 1, // onde o registro começou: o RawRow aqui seria a linha onde o limite estourou
                     null,
-                    $"Há um campo com mais de 1.000 caracteres. Confira se o arquivo tem uma linha por {layout.NomeDoRegistro}, o separador ({layout.Separador}) e as aspas.");
+                    $"A partir desta linha, há um campo com mais de 1.000 caracteres. Confira as aspas (podem estar abertas e sem fechamento), o separador ({layout.Separador}) e se o arquivo tem uma linha por {layout.NomeDoRegistro}.");
             }
             catch (DecoderFallbackException)
             {

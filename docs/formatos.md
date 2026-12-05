@@ -10,7 +10,7 @@ O Conciliador lê dois arquivos CSV, ambos fictícios (não copiam o layout de n
 - **Espaços** em volta de cada campo são ignorados.
 - **Linhas em branco** (ou só com espaços) são ignoradas, mas contam na numeração.
 - **Número da linha:** o do editor de texto. O cabeçalho é a linha 1. Um campo entre aspas com quebra de linha ocupa várias linhas, e o erro aponta a linha onde o registro começa.
-- **Um campo não passa de 1.000 caracteres.** É a proteção contra um arquivo sem quebra de linha. Passando disso, a leitura para com `Há um campo com mais de 1.000 caracteres. …`.
+- **Um campo não passa de 1.000 caracteres.** É a proteção contra um arquivo sem quebra de linha. Passando disso, a leitura para com `A partir desta linha, há um campo com mais de 1.000 caracteres. Confira as aspas …`. A linha do erro é a primeira depois do último registro lido (onde o campo começou, por exemplo onde as aspas abriram e nunca fecharam), e não a linha onde o limite estourou; se houver linhas em branco antes, é a primeira delas.
 - **Linha com o número errado de colunas:** um erro da linha inteira (`Coluna` vazia), e as colunas não são validadas.
 - **Os erros:** cada erro tem a linha, a coluna e a mensagem. A leitura não para num erro de linha: todos os erros de cada linha são reportados. Só param a leitura o arquivo vazio, o cabeçalho errado (`Cabeçalho inválido. Esperado: …`, o que também acontece quando se envia o arquivo trocado), o arquivo que não é UTF-8 e o campo gigante.
 
@@ -89,7 +89,7 @@ O leitor só confere o que cabe numa linha. O que depende do arquivo inteiro fic
 | 9 | Casado pelo NSU, mas R$ 120,00 na loja e R$ 102,00 na adquirente (dígitos invertidos) | V-009 | 100009 | 120,00 / 102,00 | `DadosDiferentes` |
 | 10 | Crédito à vista MASTERCARD cobrado a 3,49% (esperado 2,99%): taxa de 10,47 em vez de 8,97 | V-010 | 100010 | 300,00 | `TaxaDiferente` |
 | 11 | Crédito à vista ELO, vencimento em 03/12 e pago em 08/12 | V-011 | 100011 | 410,00 | `ForaDoPrazo` (5 dias) |
-| 12 | Uma venda e duas transações iguais (mesmo valor, bandeira e final do cartão 7777), com 3 min de diferença | V-012 | 100012 e 200012 | 89,90 | `PossivelCobrancaEmDobro` |
+| 12 | Uma venda e duas transações iguais (mesmo valor, bandeira e final do cartão 7777), com 2 min 45 s de diferença | V-012 | 100012 e 200012 | 89,90 | `PossivelCobrancaEmDobro` |
 | 13 | Venda concluída, as duas parcelas estornadas | V-013 | 100013 | 330,00 (2 × 165,00) | `EstornoSemCancelamento` |
 | 14 | Venda cancelada, transação paga | V-014 | 100014 | 156,00 | `CanceladaECobrada` |
 | 15 | Duas vendas iguais no mesmo minuto, sem NSU, uma concluída e outra cancelada, e duas transações pagas | V-015A, V-015B | 100015, 200015 | 23,50 cada | `AConferir` (uma por venda, com os dois NSUs) |

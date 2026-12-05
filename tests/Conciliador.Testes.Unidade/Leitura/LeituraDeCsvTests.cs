@@ -222,9 +222,30 @@ public class LeituraDeCsvTests
         Assert.Equal(2, lidas.Count);
         Assert.Empty(lidas[0].Erros);
         var erro = Assert.Single(lidas[1].Erros);
-        Assert.Equal(4, erro.Linha);
+        Assert.Equal(3, erro.Linha);
         Assert.Null(erro.Coluna);
-        Assert.Equal("Há um campo com mais de 1.000 caracteres. Confira se o arquivo tem uma linha por venda, o separador (;) e as aspas.", erro.Mensagem);
+        Assert.Equal("A partir desta linha, há um campo com mais de 1.000 caracteres. Confira as aspas (podem estar abertas e sem fechamento), o separador (;) e se o arquivo tem uma linha por venda.", erro.Mensagem);
+    }
+
+    [Fact]
+    public async Task Aspas_abertas_e_nunca_fechadas_apontam_a_linha_onde_abriram()
+    {
+        var linhas = new List<string>
+        {
+            Leituras.CabecalhoDeVendas,
+            LeitorDeVendasTests.Linha(id: "V-1"),
+            "\"V-2;03/11/2026 09:15;10,00;pix;;1;;concluida",
+        };
+        linhas.AddRange(Enumerable.Range(0, 100).Select(i => LeitorDeVendasTests.Linha(id: $"V-{i + 3}")));
+
+        var lidas = await LerTexto(string.Join('\n', linhas) + "\n");
+
+        Assert.Equal(2, lidas.Count);
+        Assert.Empty(lidas[0].Erros);
+        var erro = Assert.Single(lidas[1].Erros);
+        Assert.Equal(3, erro.Linha);
+        Assert.Null(erro.Coluna);
+        Assert.StartsWith("A partir desta linha, há um campo com mais de 1.000 caracteres. Confira as aspas", erro.Mensagem);
     }
 
     [Fact]
