@@ -7,7 +7,7 @@ O Conciliador recebe o CSV de vendas da loja e o extrato de recebíveis da adqui
 ## Estado
 Projeto em construção, por incrementos (a lista está na §9 da spec).
 
-- **1.1 Esqueleto (em andamento):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
+- **1.1 Esqueleto (pronto, falta o primeiro PR para conferir o CI):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
 - Ainda não existem: leitura dos arquivos, importação, casamento e relatório (1.2 em diante).
 
 ## Como rodar
@@ -32,6 +32,19 @@ dotnet test
 ```
 Os testes de integração sobem um PostgreSQL 17 num container (Testcontainers), então o Docker precisa estar aberto. Os testes de unidade (`tests/Conciliador.Testes.Unidade`) não usam Docker.
 
+## Arquitetura
+```mermaid
+flowchart LR
+    loja[CSV de vendas da loja] --> api
+    adq[Extrato da adquirente] --> api
+    api[API<br/>Minimal APIs] -->|arquivo| pasta[(Pasta de entrada)]
+    api -->|trabalho na fila| banco[(PostgreSQL<br/>fila + dados)]
+    worker[Worker<br/>processador] -->|SKIP LOCKED| banco
+    worker -->|lê por streaming| pasta
+    api -->|resumo, divergências, CSV| pessoa[Quem confere]
+```
+A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **No 1.1 existem a API, o Worker que espera o banco e o banco**; a pasta de entrada, a fila e o casamento chegam do 1.3 em diante.
+
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, sem dependências (hoje, o vencimento da parcela).
 - `src/Conciliador.Processamento`: EF Core, migrações e o processador de trabalhos, compartilhados pela API e pelo Worker.
@@ -41,6 +54,17 @@ Os testes de integração sobem um PostgreSQL 17 num container (Testcontainers),
 ## Decisões
 - [0001. Estrutura da solução](docs/decisoes/0001-estrutura-da-solucao.md)
 - [0002. Migrações na API e Worker que espera](docs/decisoes/0002-migracoes-na-api-e-worker-que-espera.md)
+
+## Roteiro de entrevista
+- **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
+- **Quem aplica as migrações?** Só a API, na subida. O Worker nunca migra: ele tenta a cada 2 s até o banco responder e não haver migração pendente, e só então registra "Processador pronto.". Isso dispensa um *healthcheck* HTTP no Compose (a imagem da API não tem `curl`) e vale em qualquer ambiente.
+- **E se o banco recusar a conexão?** O Worker não cai e registra o motivo real uma vez (por exemplo, "senha incorreta"), em vez de repetir o erro a cada tentativa. Esse ajuste saiu da revisão independente: antes, uma senha errada aparecia só como "Aguardando o banco…".
+- **Por que Minimal APIs, se o projeto anterior usa controllers?** Para mostrar os dois estilos; aqui as rotas são poucas, e o .NET 10 já traz a validação nativa para elas.
+- **Como os erros de configuração aparecem?** Sem a connection string, a subida falha com o nome da variável a configurar; sem a senha no `.env`, o Compose nem sobe. Os dois casos têm teste ou verificação.
+
+## Próximos passos
+- **1.2:** leitura dos dois arquivos por *streaming*, com os erros por linha e coluna e os arquivos de exemplo com gabarito.
+- Depois, a importação idempotente com a fila (1.3) e o casamento (1.4), conforme a §9 da spec.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.
