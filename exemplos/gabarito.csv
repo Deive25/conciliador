@@ -1,0 +1,11 @@
+﻿tipo;id_venda;nsus;explicacao
+VendaSemPagamento;V-007;;Venda no crédito AMEX de R$ 215,00 com o NSU 100007, que o extrato não tem (caso 7)
+PagamentoSemVenda;;100008;Transação de débito HIPERCARD de R$ 48,30 sem venda na loja (caso 8)
+DadosDiferentes;V-009;100009;Casadas pelo NSU, mas o valor é R$ 120,00 na loja e R$ 102,00 na adquirente (caso 9)
+TaxaDiferente;V-010;100010;Esperado 2,99% (R$ 8,97 sobre R$ 300,00), cobrado 3,49% (R$ 10,47): diferença de R$ 1,50 (caso 10)
+ForaDoPrazo;V-011;100011;Vencia em 03/12/2026 e foi paga em 08/12/2026: 5 dias de atraso (caso 11)
+PossivelCobrancaEmDobro;;100012 200012;A mesma venda de R$ 89,90 no cartão final 7777 apareceu em duas transações com 3 minutos de diferença (caso 12)
+EstornoSemCancelamento;V-013;100013;As duas parcelas foram estornadas, mas a venda continua concluída na loja (caso 13)
+CanceladaECobrada;V-014;100014;A venda está cancelada na loja, mas a transação foi paga (caso 14)
+AConferir;V-015A;100015 200015;Empate: duas vendas iguais no mesmo minuto, uma concluída e outra cancelada, e duas transações pagas (caso 15)
+AConferir;V-015B;100015 200015;Empate: duas vendas iguais no mesmo minuto, uma concluída e outra cancelada, e duas transações pagas (caso 15)
