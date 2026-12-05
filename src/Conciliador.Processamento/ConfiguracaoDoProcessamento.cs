@@ -1,0 +1,43 @@
+using Conciliador.Processamento.Dados;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Conciliador.Processamento;
+
+public static class ConfiguracaoDoProcessamento
+{
+    /// <summary>
+    /// Registra o que a API e o Worker têm em comum: o banco, o relógio e o processador.
+    /// A connection string é obrigatória e não tem valor padrão: sem ela, a subida falha dizendo o que configurar.
+    /// </summary>
+    /// <param name="comProcessador">
+    /// <c>true</c> (o Worker) registra o processador como serviço de segundo plano.
+    /// A API passa <c>Processamento:NaApi</c>, que é falso por padrão.
+    /// </param>
+    public static IServiceCollection AddProcessamento(
+        this IServiceCollection servicos,
+        IConfiguration configuracao,
+        bool comProcessador = true)
+    {
+        var connectionString = configuracao.GetConnectionString("Conciliador");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Configure a connection string ConnectionStrings__Conciliador.");
+        }
+
+        servicos.AddDbContext<ConciliadorDbContext>(opcoes =>
+            opcoes.UseNpgsql(connectionString).UseSnakeCaseNamingConvention());
+
+        // Um relógio só para o sistema inteiro (e para os testes trocarem por um falso).
+        servicos.TryAddSingleton(TimeProvider.System);
+
+        if (comProcessador)
+        {
+            servicos.AddHostedService<ProcessadorDeTrabalhos>();
+        }
+
+        return servicos;
+    }
+}

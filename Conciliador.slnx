@@ -1,8 +1,12 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Conciliador.Api/Conciliador.Api.csproj" />
     <Project Path="src/Conciliador.Dominio/Conciliador.Dominio.csproj" />
+    <Project Path="src/Conciliador.Processamento/Conciliador.Processamento.csproj" />
+    <Project Path="src/Conciliador.Worker/Conciliador.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Conciliador.Testes.Integracao/Conciliador.Testes.Integracao.csproj" />
     <Project Path="tests/Conciliador.Testes.Unidade/Conciliador.Testes.Unidade.csproj" />
   </Folder>
 </Solution>
