@@ -59,16 +59,27 @@ public sealed class ProcessadorDeTrabalhos : BackgroundService
     private async Task EsperarBancoEMigracoesAsync(CancellationToken parada)
     {
         string? ultimoAviso = null;
+        string? ultimoMotivo = null;
 
         while (true)
         {
-            var aviso = await VerificarAsync(parada);
+            var (aviso, motivo) = await VerificarAsync(parada);
             if (aviso is null)
             {
                 return;
             }
 
-            // Só registra quando o motivo da espera muda, para não encher o log a cada tentativa.
+            // Senha errada, banco inexistente ou nome que não resolve: o motivo precisa aparecer no log.
+            // Só a mensagem da exceção (sem stack trace); a connection string nunca é registrada.
+            // Vem antes do aviso, para quem espera o aviso já encontrar o motivo.
+            if (motivo is not null && motivo != ultimoMotivo)
+            {
+                _log.LogWarning("Não foi possível usar o banco: {Motivo}", motivo);
+            }
+
+            ultimoMotivo = motivo;
+
+            // Só registra o aviso quando a situação muda, para não encher o log a cada tentativa.
             if (aviso != ultimoAviso)
             {
                 _log.LogInformation("{Aviso}", aviso);
@@ -79,26 +90,26 @@ public sealed class ProcessadorDeTrabalhos : BackgroundService
         }
     }
 
-    /// <summary>Devolve o motivo da espera, ou <c>null</c> se tudo estiver em dia.</summary>
-    private async Task<string?> VerificarAsync(CancellationToken parada)
+    /// <summary>
+    /// Devolve o aviso da espera (<c>null</c> se tudo estiver em dia) e, quando foi uma exceção, a mensagem dela.
+    /// </summary>
+    private async Task<(string? Aviso, string? Motivo)> VerificarAsync(CancellationToken parada)
     {
         try
         {
             await using var escopo = _escopos.CreateAsyncScope();
             var banco = escopo.ServiceProvider.GetRequiredService<ConciliadorDbContext>();
 
-            if (!await banco.Database.CanConnectAsync(parada))
-            {
-                return "Aguardando o banco…";
-            }
+            // Abrir a conexão de verdade (e não CanConnectAsync, que engole o erro e devolve só false)
+            // deixa a exceção mostrar por que o banco não serve.
+            await banco.Database.OpenConnectionAsync(parada);
 
             var pendentes = await banco.Database.GetPendingMigrationsAsync(parada);
-            return pendentes.Any() ? "Aguardando as migrações da API…" : null;
+            return pendentes.Any() ? ("Aguardando as migrações da API…", null) : (null, null);
         }
         catch (Exception erro) when (erro is not OperationCanceledException)
         {
-            _log.LogDebug(erro, "Falha ao consultar o banco; vai tentar de novo.");
-            return "Aguardando o banco…";
+            return ("Aguardando o banco…", erro.GetBaseException().Message);
         }
     }
 }

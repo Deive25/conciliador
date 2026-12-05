@@ -73,6 +73,9 @@ public class ProcessadorTests
         try
         {
             await EsperarMensagemAsync(logs, "Aguardando o banco…", ct);
+            Assert.Contains(
+                logs.GetSnapshot(),
+                l => l.Level == LogLevel.Warning && l.Message.Contains("Não foi possível usar o banco:"));
             Assert.DoesNotContain(logs.GetSnapshot(), l => l.Message == "Processador pronto.");
         }
         finally
