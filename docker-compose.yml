@@ -1,0 +1,52 @@
+# Sobe o PostgreSQL, a API e o Worker. Precisa de um .env (copie o .env.example e defina a senha).
+name: conciliador
+
+services:
+  banco:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-conciliador}
+      POSTGRES_USER: ${POSTGRES_USER:-conciliador}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+    ports:
+      - "5434:5432" # 5434 no host, para não colidir com outros PostgreSQL (5432 e 5433)
+    volumes:
+      - dados-banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      target: api
+    ports:
+      - "5090:8080"
+    depends_on:
+      banco:
+        condition: service_healthy
+    environment:
+      # A senha vai à parte, pela variável PGPASSWORD que o Npgsql lê, para não aparecer em texto no arquivo.
+      ConnectionStrings__Conciliador: Host=banco;Database=${POSTGRES_DB:-conciliador};Username=${POSTGRES_USER:-conciliador}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      # No Compose quem processa é o Worker; a API só aplica as migrações (ADR 0002).
+      Processamento__NaApi: "false"
+
+  worker:
+    build:
+      context: .
+      target: worker
+    depends_on:
+      banco:
+        condition: service_healthy
+      # Só "iniciada": o Worker espera sozinho as migrações que a API aplica (ADR 0002).
+      api:
+        condition: service_started
+    environment:
+      ConnectionStrings__Conciliador: Host=banco;Database=${POSTGRES_DB:-conciliador};Username=${POSTGRES_USER:-conciliador}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+
+volumes:
+  dados-banco:

@@ -1,0 +1,48 @@
+name: CI
+
+# Roda em push na main e em todo pull request. Push em outras branches só dispara o CI
+# quando houver PR aberto; assim um commit enviado para uma branch com PR não roda duas vezes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes (build + unidade + integração)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # A versão do SDK vem do global.json.
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restaurar
+        run: dotnet restore
+
+      - name: Compilar
+        run: dotnet build -c Release --no-restore
+
+      # Os testes de integração sobem um PostgreSQL em container (Testcontainers); o ubuntu-latest já tem Docker.
+      - name: Testar
+        run: dotnet test -c Release --no-build
+
+  # Roda em paralelo com os testes: garante que as duas imagens compilam.
+  imagem:
+    name: Imagens Docker (api e worker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Construir a imagem da API
+        run: docker build --target api .
+
+      - name: Construir a imagem do Worker
+        run: docker build --target worker .
