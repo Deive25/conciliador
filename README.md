@@ -7,8 +7,8 @@ O Conciliador recebe o CSV de vendas da loja e o extrato de recebíveis da adqui
 ## Estado
 Projeto em construção, por incrementos (a lista está na §9 da spec).
 
-- **1.1 Esqueleto (pronto, falta o primeiro PR para conferir o CI):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
-- **1.2 Leitura dos arquivos (implementado na `feat/leitura-dos-arquivos`, falta a revisão independente e o PR):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
+- **1.1 Esqueleto (concluído, PR #1 com o CI verde):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
+- **1.2 Leitura dos arquivos (revisão independente aprovada; falta o PR):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
 - Ainda não existem: importação, casamento e relatório (1.3 em diante).
 
 ## Como rodar
@@ -44,7 +44,7 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **No 1.1 existem a API, o Worker que espera o banco e o banco**; a pasta de entrada, a fila e o casamento chegam do 1.3 em diante.
+A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API, o Worker que espera o banco, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; a pasta de entrada, a fila e o casamento chegam do 1.3 em diante.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência (o vencimento da parcela e a leitura dos dois arquivos).
@@ -66,6 +66,9 @@ A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do Pos
 - **Como o leitor de CSV não carrega o arquivo na memória?** Ele devolve um `IAsyncEnumerable` a partir de um `Stream`: quem consome puxa uma linha por vez. Um teste prova isso com um fluxo sem fim, que devolve a primeira linha em vez de travar.
 - **Por que o CsvHelper só separa os campos, e a validação é código próprio?** Com os conversores do CsvHelper, as mensagens saem em inglês e o primeiro erro interrompe a leitura. Assim, cada regra é um método pequeno, testável, e o leitor reporta todos os erros de cada linha, com linha e coluna.
 - **O que acontece com um CSV salvo pelo Excel em Windows-1252?** O leitor lê em UTF-8 estrito e para com "O arquivo não está em UTF-8. No Excel, salve como CSV UTF-8", em vez de trocar o `ç` por `�` sem avisar.
+- **E um arquivo sem quebra de linha, ou com aspas que nunca fecham?** Nenhum campo passa de 1.000 caracteres, então o leitor para cedo, sem ler o resto. A revisão independente achou que, com aspas abertas, o erro apontava a linha onde o limite estourou, longe da causa. Agora ele aponta a linha onde o registro começou.
+- **Por que o CsvHelper 33, e não o 34?** O 34 é uma reescrita voltada a desempenho, sem o `CsvParser` em que a leitura se apoia. Fixar a 33.1.0 manteve o desenho aprovado; migrar mexe só na classe comum de leitura (ADR 0003).
+- **Como saber se os exemplos estão certos antes de existir o casamento?** Cada caso tem a divergência esperada no `exemplos/gabarito.csv`. A revisão independente recalculou à mão as taxas, os vencimentos e o casamento de todos os casos. O teste automático do gabarito entra no 1.4.
 
 ## Próximos passos
 - **1.3:** importação idempotente com a fila (envio, SHA-256, trabalhos com `SKIP LOCKED`, `COPY` e as regras de conjunto dos arquivos).
