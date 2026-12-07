@@ -101,7 +101,7 @@ public static class RotasDeImportacoes
             var leitor = new MultipartReader(HeaderUtilities.RemoveQuotes(tipoDoConteudo.Boundary).Value!, contexto.Request.Body);
 
             // As seções que não são o arquivo são lidas e descartadas: o leitor só anda para a frente.
-            while (await leitor.ReadNextSectionAsync(parada) is { } secao)
+            while (await LerSecaoAsync(leitor, parada) is { } secao)
             {
                 var disposicao = secao.GetContentDispositionHeader();
                 if (disposicao is null
@@ -126,15 +126,33 @@ public static class RotasDeImportacoes
 
             return Invalido(CampoDoArquivo, "Envie o arquivo no campo \"arquivo\" do multipart/form-data.");
         }
-        catch (InvalidDataException)
+        catch (EnvioInterrompidoException erro)
         {
-            return Invalido(CampoDoArquivo, "O corpo não é um multipart/form-data válido.");
-        }
-        catch (BadHttpRequestException erro) when (erro.StatusCode == StatusCodes.Status413PayloadTooLarge)
-        {
-            return GrandeDemais(opcoes.TamanhoMaximoEmBytes);
+            return ErroDeLeitura(erro.InnerException!, opcoes);
         }
     }
+
+    /// <summary>Só a leitura do corpo vira EnvioInterrompido: um IOException da gravação na pasta continua sendo 500.</summary>
+    private static async Task<MultipartSection?> LerSecaoAsync(MultipartReader leitor, CancellationToken parada)
+    {
+        try
+        {
+            return await leitor.ReadNextSectionAsync(parada);
+        }
+        catch (Exception erro) when (erro is IOException or InvalidDataException)
+        {
+            throw new EnvioInterrompidoException(erro);
+        }
+    }
+
+    /// <summary>
+    /// O <see cref="BadHttpRequestException"/> herda de <see cref="IOException"/>: o 413 do Kestrel continua 413,
+    /// e o resto é erro de quem enviou o corpo.
+    /// </summary>
+    private static IResult ErroDeLeitura(Exception erro, OpcoesDeImportacao opcoes) =>
+        erro is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
+            ? GrandeDemais(opcoes.TamanhoMaximoEmBytes)
+            : Invalido(CampoDoArquivo, "O envio terminou antes do fim do arquivo ou não é um multipart/form-data válido. Envie de novo.");
 
     private static async Task<Ok<ImportacaoResposta[]>> Listar(ConciliadorDbContext banco, CancellationToken parada)
     {

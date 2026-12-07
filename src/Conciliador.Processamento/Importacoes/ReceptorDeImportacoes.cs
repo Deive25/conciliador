@@ -139,7 +139,7 @@ public sealed class ReceptorDeImportacoes(
 
             long total = 0;
             int lidos;
-            while ((lidos = await conteudo.ReadAsync(bloco.AsMemory(0, TamanhoDoBloco), parada)) > 0)
+            while ((lidos = await LerAsync(conteudo, bloco, parada)) > 0)
             {
                 total += lidos;
                 if (total > opcoes.TamanhoMaximoEmBytes)
@@ -156,6 +156,19 @@ public sealed class ReceptorDeImportacoes(
         finally
         {
             ArrayPool<byte>.Shared.Return(bloco);
+        }
+    }
+
+    /// <summary>Só a leitura do conteúdo vira <see cref="EnvioInterrompidoException"/>; a gravação no disco segue como IOException.</summary>
+    private static async Task<int> LerAsync(Stream conteudo, byte[] bloco, CancellationToken parada)
+    {
+        try
+        {
+            return await conteudo.ReadAsync(bloco.AsMemory(0, TamanhoDoBloco), parada);
+        }
+        catch (Exception erro) when (erro is IOException or InvalidDataException)
+        {
+            throw new EnvioInterrompidoException(erro);
         }
     }
 

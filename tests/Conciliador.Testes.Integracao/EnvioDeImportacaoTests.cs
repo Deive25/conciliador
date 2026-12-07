@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Conciliador.Processamento.Dados;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -192,6 +193,56 @@ public class EnvioDeImportacaoTests(FabricaDaApi fabrica)
         await ConferirErroDeCampoAsync(resposta, "arquivo");
         await ConferirErroDeCampoAsync(semCorpo, "arquivo");
         Assert.Empty(fabrica.ArquivosNaPasta());
+    }
+
+    private static ByteArrayContent MultipartBruto(string corpo) =>
+        new(Encoding.UTF8.GetBytes(corpo)) { Headers = { { "Content-Type", "multipart/form-data; boundary=XX" } } };
+
+    [Fact]
+    public async Task Multipart_cortado_no_meio_responde_400_e_nao_deixa_arquivo()
+    {
+        await fabrica.LimparAsync(Parada);
+        using var cliente = fabrica.CreateClient();
+        var corpo = "--XX\r\nContent-Disposition: form-data; name=\"arquivo\"; filename=\"a.csv\"\r\n\r\nid_venda;x\r\n1;2\r\n";
+
+        var resposta = await cliente.PostAsync("/importacoes?tipo=vendas", MultipartBruto(corpo), Parada);
+
+        await ConferirErroDeCampoAsync(resposta, "arquivo");
+        Assert.Empty(fabrica.ArquivosNaPasta());
+    }
+
+    [Fact]
+    public async Task Multipart_so_com_a_abertura_responde_400()
+    {
+        await fabrica.LimparAsync(Parada);
+        using var cliente = fabrica.CreateClient();
+
+        var resposta = await cliente.PostAsync("/importacoes?tipo=vendas", MultipartBruto("--XX\r\n"), Parada);
+
+        await ConferirErroDeCampoAsync(resposta, "arquivo");
+        Assert.Empty(fabrica.ArquivosNaPasta());
+    }
+
+    [Fact]
+    public async Task Falha_ao_gravar_na_pasta_continua_500()
+    {
+        await fabrica.LimparAsync(Parada);
+        // A "pasta" de entrada é um arquivo comum: criar a pasta ou o arquivo dentro dela falha no servidor.
+        var umArquivo = Path.Combine(Path.GetTempPath(), $"nao-e-pasta-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(umArquivo, "x", Parada);
+        try
+        {
+            await using var outra = fabrica.WithWebHostBuilder(b => b.UseSetting("Importacao:PastaDeEntrada", umArquivo));
+            using var cliente = outra.CreateClient();
+
+            var resposta = await cliente.PostAsync("/importacoes?tipo=vendas", Formulario(ConteudoUnico()), Parada);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, resposta.StatusCode);
+        }
+        finally
+        {
+            File.Delete(umArquivo);
+        }
     }
 
     [Fact]
