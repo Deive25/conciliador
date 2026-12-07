@@ -8,8 +8,8 @@ O Conciliador recebe o CSV de vendas da loja e o extrato de recebíveis da adqui
 Projeto em construção, por incrementos (a lista está na §9 da spec).
 
 - **1.1 Esqueleto (concluído, PR #1 com o CI verde):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
-- **1.2 Leitura dos arquivos (revisão independente aprovada; falta o PR):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
-- **1.3 Importação idempotente e fila, parte 1 (envio e consultas, em revisão):** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação. A parte 2 (a fila e o processador) vem em seguida.
+- **1.2 Leitura dos arquivos (concluído, PR #2 com o CI verde):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
+- **1.3 Importação idempotente e fila, parte 1 (envio e consultas; revisão independente aprovada, falta o PR):** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação. A parte 2 (a fila e o processador) vem em seguida.
 - Ainda não existem: o processamento do arquivo, o casamento e o relatório.
 
 ## Como rodar
@@ -77,10 +77,10 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **E um arquivo sem quebra de linha, ou com aspas que nunca fecham?** Nenhum campo passa de 1.000 caracteres, então o leitor para cedo, sem ler o resto. A revisão independente achou que, com aspas abertas, o erro apontava a linha onde o limite estourou, longe da causa. Agora ele aponta a linha onde o registro começou.
 - **Por que o CsvHelper 33, e não o 34?** O 34 é uma reescrita voltada a desempenho, sem o `CsvParser` em que a leitura se apoia. Fixar a 33.1.0 manteve o desenho aprovado; migrar mexe só na classe comum de leitura (ADR 0003).
 - **Como saber se os exemplos estão certos antes de existir o casamento?** Cada caso tem a divergência esperada no `exemplos/gabarito.csv`. A revisão independente recalculou à mão as taxas, os vencimentos e o casamento de todos os casos. O teste automático do gabarito entra no 1.4.
-
 - **Como o envio evita guardar o arquivo na memória?** A rota lê o corpo com o `MultipartReader` e copia a seção `arquivo` direto para a pasta, bloco a bloco, passando cada bloco por um SHA-256 incremental. Sem `IFormFile`: acima de 64 KB ele grava um temporário, e a cópia seria uma segunda gravação.
 - **E se o mesmo arquivo chegar duas vezes ao mesmo tempo?** Um índice único parcial (`tipo`, `sha256`, só as importações que não falharam) deixa passar um só. Quem perde a corrida apaga a própria cópia e devolve a importação vencedora com 200. Uma trava em memória não valeria com duas instâncias da API.
 - **Por que o arquivo é gravado antes do `INSERT`?** Para nunca existir um trabalho na fila sem o arquivo. Se o `INSERT` falha, o arquivo é apagado; o pior caso é um arquivo órfão, que não faz mal.
+- **Um envio cortado no meio é erro de quem?** De quem enviou: responde 400, e o arquivo parcial é apagado. Já uma falha ao gravar na pasta é do servidor e continua 500. A revisão independente achou o envio cortado dando 500. A correção converte só as falhas de leitura do corpo, e não toda `IOException`, porque o 413 do Kestrel também é uma `IOException` e precisa continuar 413.
 
 ## Próximos passos
 - **1.3, parte 2:** a fila e o processador (trabalhos com `SKIP LOCKED`, `COPY`, as regras de conjunto dos arquivos e "a mais nova vence").
