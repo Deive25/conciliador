@@ -118,6 +118,56 @@ internal sealed class FalhaForcada : IAsyncDisposable
     }
 }
 
+/// <summary>
+/// Um <i>trigger</i> de teste com o corpo que o teste quiser (ex.: <c>pg_sleep</c> ou derrubar a própria conexão).
+/// Apaga tudo no fim, porque a coleção divide o banco.
+/// </summary>
+internal sealed class GatilhoDeTeste : IAsyncDisposable
+{
+    private readonly string _connectionString;
+    private readonly string _tabela;
+
+    private GatilhoDeTeste(string connectionString, string tabela)
+    {
+        _connectionString = connectionString;
+        _tabela = tabela;
+    }
+
+    /// <param name="corpo">Os comandos PL/pgSQL; o <c>RETURN NEW</c> é acrescentado.</param>
+    /// <param name="quando">A condição do <c>WHEN</c>, ou <c>null</c> para disparar sempre.</param>
+    public static async Task<GatilhoDeTeste> CriarAsync(
+        string connectionString, string tabela, string evento, string corpo, string? quando, CancellationToken parada)
+    {
+        var gatilho = new GatilhoDeTeste(connectionString, tabela);
+        var condicao = quando is null ? "" : $"WHEN ({quando})";
+        await gatilho.ExecutarAsync(
+            $"""
+            CREATE FUNCTION gatilho_teste() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                {corpo}
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER gatilho_teste BEFORE {evento} ON {tabela}
+                FOR EACH ROW {condicao} EXECUTE FUNCTION gatilho_teste();
+            """,
+            parada);
+        return gatilho;
+    }
+
+    public async ValueTask DisposeAsync() =>
+        await ExecutarAsync(
+            $"DROP TRIGGER IF EXISTS gatilho_teste ON {_tabela}; DROP FUNCTION IF EXISTS gatilho_teste();",
+            CancellationToken.None);
+
+    private async Task ExecutarAsync(string sql, CancellationToken parada)
+    {
+        await using var conexao = new NpgsqlConnection(_connectionString);
+        await conexao.OpenAsync(parada);
+        await using var comando = new NpgsqlCommand(sql, conexao);
+        await comando.ExecuteNonQueryAsync(parada);
+    }
+}
+
 /// <summary>O que os testes da fila e do importador fazem o tempo todo: enviar, processar e olhar o banco.</summary>
 internal sealed class AuxiliarDeFila(FabricaDaApi fabrica)
 {

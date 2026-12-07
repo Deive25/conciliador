@@ -22,3 +22,4 @@ Cada arquivo vira um trabalho que precisa rodar uma vez, por qualquer número de
 - As contagens são exatas sem concorrência. Com duas importações da mesma chave processadas ao mesmo tempo, elas podem errar entre "atualizada" e "sem mudança"; os dados finais não erram nunca.
 - Um trabalho em andamento segura uma transação aberta pelo tempo do arquivo inteiro. Com arquivos de 1 milhão de linhas isso pesa, e o 1.6 mede.
 - Um arquivo já apagado da pasta falha com a mensagem clara depois das 3 tentativas, sem derrubar o processador.
+- Cada comando da importação (e cada `COPY`) tem tempo limite de 10 min por padrão, configurável em `Importacao:TempoLimiteDoComando` (o padrão de 30 s do Npgsql estourava com arquivos de centenas de milhares de linhas). Ao estourar, a mensagem do trabalho cita a chave e a tentativa conta. O desempenho com arquivos grandes fica para o 1.6.

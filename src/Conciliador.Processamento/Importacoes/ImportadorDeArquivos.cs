@@ -33,6 +33,22 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
     /// </summary>
     public async Task<DesfechoDaImportacao> ImportarAsync(ConciliadorDbContext banco, Importacao importacao, CancellationToken parada)
     {
+        try
+        {
+            return await ImportarSemTraduzirTempoLimiteAsync(banco, importacao, parada);
+        }
+        // O Npgsql avisa o estouro como NpgsqlException com TimeoutException por dentro. Só ele é traduzido; o resto sobe como veio.
+        // Sem a exceção original como interna: a fila grava a mensagem da exceção base, que precisa ser esta.
+        catch (Exception erro) when (erro is TimeoutException || erro is NpgsqlException { InnerException: TimeoutException })
+        {
+            throw new TimeoutException(
+                $"A importação passou do tempo limite de {TempoLimitePorExtenso()} por comando (Importacao:TempoLimiteDoComando).");
+        }
+    }
+
+    private async Task<DesfechoDaImportacao> ImportarSemTraduzirTempoLimiteAsync(
+        ConciliadorDbContext banco, Importacao importacao, CancellationToken parada)
+    {
         if (banco.Database.CurrentTransaction is null)
         {
             throw new InvalidOperationException("O importador precisa rodar dentro da transação da fila.");
@@ -101,13 +117,14 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
 
     // ------------------------------------------------------------------ leitura e COPY
 
-    private static async Task<int> CopiarVendasAsync(
+    private async Task<int> CopiarVendasAsync(
         ConciliadorDbContext banco, Stream arquivo, ColetorDeErros erros, CancellationToken parada)
     {
         await ExecutarAsync(banco, SqlDoImportador.CriarTemporariaDeVendas, parada);
 
         var validas = 0;
         await using var copia = await Conexao(banco).BeginBinaryImportAsync(SqlDoImportador.CopiarVendas, parada);
+        copia.Timeout = opcoes.TempoLimiteDoComando;
         await foreach (var lida in LeitorDeVendas.LerAsync(arquivo, parada))
         {
             if (lida.Registro is not { } venda)
@@ -155,13 +172,14 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
         return validas;
     }
 
-    private static async Task<int> CopiarParcelasAsync(
+    private async Task<int> CopiarParcelasAsync(
         ConciliadorDbContext banco, Stream arquivo, ColetorDeErros erros, CancellationToken parada)
     {
         await ExecutarAsync(banco, SqlDoImportador.CriarTemporariaDeParcelas, parada);
 
         var validas = 0;
         await using var copia = await Conexao(banco).BeginBinaryImportAsync(SqlDoImportador.CopiarParcelas, parada);
+        copia.Timeout = opcoes.TempoLimiteDoComando;
         await foreach (var lida in LeitorDeRecebiveis.LerAsync(arquivo, parada))
         {
             if (lida.Registro is not { } parcela)
@@ -199,10 +217,10 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
 
     // ------------------------------------------------------------------ regras de conjunto
 
-    private static Task CriarTabelaDeErrosAsync(ConciliadorDbContext banco, CancellationToken parada) =>
+    private Task CriarTabelaDeErrosAsync(ConciliadorDbContext banco, CancellationToken parada) =>
         ExecutarAsync(banco, SqlDoImportador.CriarTabelaDeErros, parada);
 
-    private static async Task ConferirRegrasDeConjuntoAsync(
+    private async Task ConferirRegrasDeConjuntoAsync(
         ConciliadorDbContext banco, TipoDeImportacao tipo, ColetorDeErros erros, CancellationToken parada)
     {
         if (tipo == TipoDeImportacao.Vendas)
@@ -237,7 +255,7 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
 
     // ------------------------------------------------------------------ gravação
 
-    private static async Task<(int Lidas, int Novas, int Atualizadas)> GravarAsync(
+    private async Task<(int Lidas, int Novas, int Atualizadas)> GravarAsync(
         ConciliadorDbContext banco, string sql, long importacaoId, CancellationToken parada)
     {
         await using var comando = Comando(banco, sql);
@@ -251,11 +269,23 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
 
     private static NpgsqlConnection Conexao(ConciliadorDbContext banco) => (NpgsqlConnection)banco.Database.GetDbConnection();
 
-    /// <summary>Um comando na conexão e na transação do <c>DbContext</c> (a da fila).</summary>
-    private static NpgsqlCommand Comando(ConciliadorDbContext banco, string sql) =>
-        new(sql, Conexao(banco), (NpgsqlTransaction?)banco.Database.CurrentTransaction?.GetDbTransaction());
+    /// <summary>Um comando na conexão e na transação do <c>DbContext</c> (a da fila), com o tempo limite da importação.</summary>
+    private NpgsqlCommand Comando(ConciliadorDbContext banco, string sql) =>
+        new(sql, Conexao(banco), (NpgsqlTransaction?)banco.Database.CurrentTransaction?.GetDbTransaction())
+        {
+            CommandTimeout = SegundosDoTempoLimite(),
+        };
 
-    private static async Task ExecutarAsync(ConciliadorDbContext banco, string sql, CancellationToken parada)
+    private int SegundosDoTempoLimite() =>
+        (int)Math.Min(int.MaxValue, Math.Ceiling(opcoes.TempoLimiteDoComando.TotalSeconds));
+
+    private string TempoLimitePorExtenso()
+    {
+        var segundos = SegundosDoTempoLimite();
+        return segundos >= 60 && segundos % 60 == 0 ? $"{segundos / 60} min" : $"{segundos} s";
+    }
+
+    private async Task ExecutarAsync(ConciliadorDbContext banco, string sql, CancellationToken parada)
     {
         await using var comando = Comando(banco, sql);
         await comando.ExecuteNonQueryAsync(parada);

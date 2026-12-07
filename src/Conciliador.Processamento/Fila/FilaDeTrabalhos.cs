@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Conciliador.Processamento.Dados;
 using Conciliador.Processamento.Importacoes;
 using Microsoft.EntityFrameworkCore;
@@ -69,8 +70,16 @@ public sealed class FilaDeTrabalhos(
         // A parada do host não é falha do trabalho. Qualquer outra exceção é "inesperada" e conta tentativa.
         catch (Exception erro) when (!(erro is OperationCanceledException && parada.IsCancellationRequested))
         {
-            // Se até o ROLLBACK TO SAVEPOINT falhar, o banco é que caiu: a exceção sobe e a tentativa não conta.
-            await transacao.RollbackToSavepointAsync(Savepoint, parada);
+            // Se até o ROLLBACK TO SAVEPOINT falhar, o banco é que caiu: a tentativa não conta e sobe a exceção ORIGINAL
+            // do trabalho (o motivo verdadeiro, ex.: 57P01), e não a "Transaction is already completed" do rollback.
+            try
+            {
+                await transacao.RollbackToSavepointAsync(Savepoint, parada);
+            }
+            catch
+            {
+                ExceptionDispatchInfo.Throw(erro);
+            }
 
             // As entidades rastreadas ficaram com o estado do trabalho desfeito: recomeça do que está no banco.
             banco.ChangeTracker.Clear();

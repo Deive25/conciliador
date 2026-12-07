@@ -1,4 +1,7 @@
 using Conciliador.Processamento.Dados;
+using Conciliador.Processamento.Fila;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Conciliador.Testes.Integracao;
 
@@ -286,5 +289,33 @@ public class ImportadorTests(FabricaDaApi fabrica)
         Assert.Equal(12.00m, await _fila.EscalarAsync<decimal>("SELECT valor FROM vendas WHERE id_venda = 'V-1'"));
         Assert.Equal(f, await _fila.EscalarAsync<long>("SELECT importacao_id FROM vendas WHERE id_venda = 'V-1'"));
         Assert.Equal(5, await _fila.ContarAsync("vendas"));
+    }
+
+    [Fact]
+    public async Task Estouro_do_tempo_limite_do_comando_falha_com_mensagem_clara_e_nao_grava_nada()
+    {
+        await fabrica.LimparAsync(Parada);
+        var id = await _fila.EnviarAsync("vendas", Arquivos.Vendas(Arquivos.Venda("V-1")));
+
+        // O tempo limite é 1 s e o INSERT final espera 4 s: estoura sem precisar de um arquivo grande.
+        // A fábrica derivada só vale neste teste; a compartilhada segue com o padrão.
+        await using var curta = fabrica.WithWebHostBuilder(
+            construtor => construtor.UseSetting("Importacao:TempoLimiteDoComando", "00:00:01"));
+        var fila = curta.Services.GetRequiredService<FilaDeTrabalhos>();
+
+        await using (await GatilhoDeTeste.CriarAsync(
+            fabrica.ConnectionString, "vendas", "INSERT", "PERFORM pg_sleep(4);", quando: null, Parada))
+        {
+            Assert.True(await fila.ProcessarProximoAsync(Parada));
+        }
+
+        var importacao = await _fila.ImportacaoAsync(id);
+        Assert.Equal(SituacaoDoTrabalho.Pendente, importacao.Trabalho.Situacao);
+        Assert.Equal(1, importacao.Trabalho.Tentativas);
+        Assert.Equal(
+            "A importação passou do tempo limite de 1 s por comando (Importacao:TempoLimiteDoComando).",
+            importacao.Trabalho.Erro);
+        Assert.Equal(0, await _fila.ContarAsync("vendas"));
+        Assert.Single(fabrica.ArquivosNaPasta());
     }
 }

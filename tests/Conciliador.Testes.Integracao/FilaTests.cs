@@ -186,4 +186,36 @@ public class FilaTests(FabricaDaApi fabrica)
         Assert.Equal($"O arquivo {nome} não está na pasta de entrada.", importacao.Trabalho.Erro);
         Assert.True(importacao.Falhou);
     }
+
+    [Fact]
+    public async Task Queda_da_conexao_no_meio_nao_gasta_tentativa_e_mostra_o_motivo()
+    {
+        await fabrica.LimparAsync(Parada);
+        var id = await _fila.EnviarAsync("vendas", Arquivos.Vendas(Arquivos.Venda("V-1")));
+
+        // O trigger do UPDATE final da importação derruba a própria conexão do processador (o sleep dá tempo de o aviso chegar).
+        await using (await GatilhoDeTeste.CriarAsync(
+            fabrica.ConnectionString, "importacoes", "UPDATE",
+            "PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5);", quando: "NOT NEW.falhou", Parada))
+        {
+            var erro = await Assert.ThrowsAnyAsync<Exception>(() => _fila.ProcessarAsync());
+
+            var motivo = erro.GetBaseException().Message;
+            Assert.True(
+                motivo.Contains("57P01") || motivo.Contains("terminating connection"),
+                $"Era esperado o motivo da queda, mas veio: {motivo}");
+            Assert.DoesNotContain("already completed", motivo);
+        }
+
+        var depois = await _fila.ImportacaoAsync(id);
+        Assert.Equal(SituacaoDoTrabalho.Pendente, depois.Trabalho.Situacao);
+        Assert.Equal(0, depois.Trabalho.Tentativas);
+        Assert.Null(depois.Trabalho.Erro);
+        Assert.Equal(0, await _fila.ContarAsync("vendas"));
+        Assert.Single(fabrica.ArquivosNaPasta());
+
+        // Sem o trigger, o mesmo trabalho conclui.
+        Assert.True(await _fila.ProcessarAsync());
+        Assert.Equal(SituacaoDoTrabalho.Concluido, (await _fila.ImportacaoAsync(id)).Trabalho.Situacao);
+    }
 }
