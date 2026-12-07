@@ -106,6 +106,83 @@ namespace Conciliador.Processamento.Dados.Migrations
                     b.ToTable("importacoes", (string)null);
                 });
 
+            modelBuilder.Entity("Conciliador.Processamento.Dados.ParcelaGravada", b =>
+                {
+                    b.Property<long>("Nsu")
+                        .HasColumnType("bigint")
+                        .HasColumnName("nsu");
+
+                    b.Property<int>("Parcela")
+                        .HasColumnType("integer")
+                        .HasColumnName("parcela");
+
+                    b.Property<string>("Autorizacao")
+                        .IsRequired()
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)")
+                        .HasColumnName("autorizacao");
+
+                    b.Property<string>("Bandeira")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("bandeira");
+
+                    b.Property<DateTime>("DataHoraVenda")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("data_hora_venda");
+
+                    b.Property<DateOnly>("DataPagamento")
+                        .HasColumnType("date")
+                        .HasColumnName("data_pagamento");
+
+                    b.Property<string>("FinalCartao")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)")
+                        .HasColumnName("final_cartao");
+
+                    b.Property<long>("ImportacaoId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("importacao_id");
+
+                    b.Property<string>("Modalidade")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("modalidade");
+
+                    b.Property<string>("Situacao")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("situacao");
+
+                    b.Property<decimal>("Taxa")
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("taxa");
+
+                    b.Property<int>("TotalParcelas")
+                        .HasColumnType("integer")
+                        .HasColumnName("total_parcelas");
+
+                    b.Property<decimal>("ValorBruto")
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("valor_bruto");
+
+                    b.Property<decimal>("ValorLiquido")
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("valor_liquido");
+
+                    b.HasKey("Nsu", "Parcela")
+                        .HasName("pk_parcelas");
+
+                    b.HasIndex("ImportacaoId")
+                        .HasDatabaseName("ix_parcelas_importacao_id");
+
+                    b.ToTable("parcelas", (string)null);
+                });
+
             modelBuilder.Entity("Conciliador.Processamento.Dados.Trabalho", b =>
                 {
                     b.Property<long>("Id")
@@ -149,6 +226,59 @@ namespace Conciliador.Processamento.Dados.Migrations
                     b.ToTable("trabalhos", (string)null);
                 });
 
+            modelBuilder.Entity("Conciliador.Processamento.Dados.VendaGravada", b =>
+                {
+                    b.Property<string>("IdVenda")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("id_venda");
+
+                    b.Property<string>("Bandeira")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("bandeira");
+
+                    b.Property<DateTime>("DataHora")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("data_hora");
+
+                    b.Property<string>("Forma")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("forma");
+
+                    b.Property<long>("ImportacaoId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("importacao_id");
+
+                    b.Property<long?>("Nsu")
+                        .HasColumnType("bigint")
+                        .HasColumnName("nsu");
+
+                    b.Property<int>("Parcelas")
+                        .HasColumnType("integer")
+                        .HasColumnName("parcelas");
+
+                    b.Property<string>("Situacao")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("situacao");
+
+                    b.Property<decimal>("Valor")
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("valor");
+
+                    b.HasKey("IdVenda")
+                        .HasName("pk_vendas");
+
+                    b.HasIndex("ImportacaoId")
+                        .HasDatabaseName("ix_vendas_importacao_id");
+
+                    b.ToTable("vendas", (string)null);
+                });
+
             modelBuilder.Entity("Conciliador.Processamento.Dados.Importacao", b =>
                 {
                     b.HasOne("Conciliador.Processamento.Dados.Trabalho", "Trabalho")
@@ -188,6 +318,26 @@ namespace Conciliador.Processamento.Dados.Migrations
                     b.Navigation("Erros");
 
                     b.Navigation("Trabalho");
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.ParcelaGravada", b =>
+                {
+                    b.HasOne("Conciliador.Processamento.Dados.Importacao", null)
+                        .WithMany()
+                        .HasForeignKey("ImportacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_parcelas_importacoes_importacao_id");
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.VendaGravada", b =>
+                {
+                    b.HasOne("Conciliador.Processamento.Dados.Importacao", null)
+                        .WithMany()
+                        .HasForeignKey("ImportacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_vendas_importacoes_importacao_id");
                 });
 #pragma warning restore 612, 618
         }

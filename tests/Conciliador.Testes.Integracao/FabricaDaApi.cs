@@ -35,7 +35,7 @@ public sealed class FabricaDaApi : WebApplicationFactory<Program>, IAsyncLifetim
         await using (var escopo = Services.CreateAsyncScope())
         {
             var banco = escopo.ServiceProvider.GetRequiredService<ConciliadorDbContext>();
-            await banco.Database.ExecuteSqlRawAsync("TRUNCATE trabalhos, importacoes CASCADE", parada);
+            await banco.Database.ExecuteSqlRawAsync("TRUNCATE trabalhos, importacoes, vendas, parcelas CASCADE", parada);
         }
 
         if (Directory.Exists(PastaDeEntrada))

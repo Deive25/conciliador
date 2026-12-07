@@ -1,5 +1,6 @@
 using System.Globalization;
 using Conciliador.Processamento.Dados;
+using Conciliador.Processamento.Fila;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,14 +10,15 @@ using Microsoft.Extensions.Logging;
 namespace Conciliador.Processamento;
 
 /// <summary>
-/// Consome a fila de trabalhos. No 1.1 só espera o banco e as migrações ficarem em dia (quem as aplica é a API,
-/// ADR 0002) e avisa que está pronto. A consulta à fila entra no 1.3.
+/// Consome a fila de trabalhos. Primeiro espera o banco e as migrações ficarem em dia (quem as aplica é a API,
+/// ADR 0002) e avisa que está pronto; depois repete: processa um trabalho, ou espera o intervalo se não havia (ADR 0005).
 /// </summary>
 public sealed class ProcessadorDeTrabalhos : BackgroundService
 {
     private static readonly TimeSpan IntervaloPadrao = TimeSpan.FromSeconds(2);
 
     private readonly IServiceScopeFactory _escopos;
+    private readonly FilaDeTrabalhos _fila;
     private readonly TimeProvider _relogio;
     private readonly ILogger<ProcessadorDeTrabalhos> _log;
     private readonly TimeSpan _intervalo;
@@ -24,10 +26,12 @@ public sealed class ProcessadorDeTrabalhos : BackgroundService
     public ProcessadorDeTrabalhos(
         IServiceScopeFactory escopos,
         IConfiguration configuracao,
+        FilaDeTrabalhos fila,
         TimeProvider relogio,
         ILogger<ProcessadorDeTrabalhos> log)
     {
         _escopos = escopos;
+        _fila = fila;
         _relogio = relogio;
         _log = log;
         _intervalo = TimeSpan.TryParse(
@@ -43,12 +47,46 @@ public sealed class ProcessadorDeTrabalhos : BackgroundService
             await EsperarBancoEMigracoesAsync(parada);
             _log.LogInformation("Processador pronto.");
 
-            // A consulta à fila entra no 1.3. Até lá, fica ocioso até o cancelamento.
-            await Task.Delay(Timeout.InfiniteTimeSpan, _relogio, parada);
+            await ConsumirFilaAsync(parada);
         }
         catch (OperationCanceledException) when (parada.IsCancellationRequested)
         {
             // Parada normal do host.
+        }
+    }
+
+    /// <summary>
+    /// Enquanto houver trabalho, processa um atrás do outro, sem esperar. Sem trabalho, espera o intervalo.
+    /// Uma exceção (banco fora do ar no meio, por exemplo) é registrada e o laço tenta de novo depois do intervalo:
+    /// o processo nunca cai por causa dela.
+    /// </summary>
+    private async Task ConsumirFilaAsync(CancellationToken parada)
+    {
+        string? ultimoMotivo = null;
+
+        while (true)
+        {
+            try
+            {
+                var haviaTrabalho = await _fila.ProcessarProximoAsync(parada);
+                ultimoMotivo = null;
+                if (haviaTrabalho)
+                {
+                    continue;
+                }
+            }
+            catch (Exception erro) when (!(erro is OperationCanceledException && parada.IsCancellationRequested))
+            {
+                // Só a mensagem da exceção base (sem stack trace e sem connection string), e uma vez por motivo.
+                var motivo = erro.GetBaseException().Message;
+                if (motivo != ultimoMotivo)
+                {
+                    _log.LogWarning("Falha ao processar a fila, nova tentativa em instantes: {Motivo}", motivo);
+                    ultimoMotivo = motivo;
+                }
+            }
+
+            await Task.Delay(_intervalo, _relogio, parada);
         }
     }
 
