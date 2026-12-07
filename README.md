@@ -89,7 +89,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **E se duas importações trouxerem a mesma venda, e a antiga for processada por último?** Vence a de maior id (a ordem de chegada). O `ON CONFLICT … WHERE tabela.importacao_id < EXCLUDED.importacao_id` só deixa a mais nova sobrescrever, e ela vira a dona da linha mesmo com dados iguais; senão uma importação do meio venceria depois.
 
 ## Próximos passos
-- Depois, o casamento e as divergências (1.4), conforme a §9 da spec.
+- O casamento e as divergências (1.4), conforme a §9 da spec.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.
