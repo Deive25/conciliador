@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Conciliador.Processamento.Dados;
 
-/// <summary>Banco do Conciliador: a fila de trabalhos e as importações (1.3, parte 1).</summary>
+/// <summary>Banco do Conciliador: a fila de trabalhos, as importações e as vendas e parcelas gravadas (1.3).</summary>
 public class ConciliadorDbContext(DbContextOptions<ConciliadorDbContext> opcoes) : DbContext(opcoes)
 {
     /// <summary>Nome do índice que garante "o mesmo arquivo, uma importação só". O envio confere o nome na violação.</summary>
@@ -11,8 +11,44 @@ public class ConciliadorDbContext(DbContextOptions<ConciliadorDbContext> opcoes)
     public DbSet<Trabalho> Trabalhos => Set<Trabalho>();
     public DbSet<Importacao> Importacoes => Set<Importacao>();
 
+    public DbSet<VendaGravada> Vendas => Set<VendaGravada>();
+    public DbSet<ParcelaGravada> Parcelas => Set<ParcelaGravada>();
+
     protected override void OnModelCreating(ModelBuilder modelo)
     {
+        // Os enums vão como texto, legíveis no psql. As datas dos arquivos são horários locais, gravados como vieram
+        // (timestamp sem fuso, spec §4.1): sem isso o Npgsql usaria timestamptz.
+        modelo.Entity<VendaGravada>(v =>
+        {
+            v.ToTable("vendas");
+            v.HasKey(x => x.IdVenda);
+            v.Property(x => x.IdVenda).HasMaxLength(40);
+            v.Property(x => x.DataHora).HasColumnType("timestamp without time zone");
+            v.Property(x => x.Valor).HasColumnType("numeric(14,2)");
+            v.Property(x => x.Forma).HasConversion<string>().HasMaxLength(20);
+            v.Property(x => x.Bandeira).HasConversion<string>().HasMaxLength(20);
+            v.Property(x => x.Situacao).HasConversion<string>().HasMaxLength(20);
+            v.HasOne<Importacao>().WithMany().HasForeignKey(x => x.ImportacaoId).OnDelete(DeleteBehavior.Restrict);
+            v.HasIndex(x => x.ImportacaoId);
+        });
+
+        modelo.Entity<ParcelaGravada>(p =>
+        {
+            p.ToTable("parcelas");
+            p.HasKey(x => new { x.Nsu, x.Parcela });
+            p.Property(x => x.Autorizacao).HasMaxLength(6);
+            p.Property(x => x.DataHoraVenda).HasColumnType("timestamp without time zone");
+            p.Property(x => x.Bandeira).HasConversion<string>().HasMaxLength(20);
+            p.Property(x => x.Modalidade).HasConversion<string>().HasMaxLength(20);
+            p.Property(x => x.FinalCartao).HasMaxLength(4);
+            p.Property(x => x.ValorBruto).HasColumnType("numeric(14,2)");
+            p.Property(x => x.Taxa).HasColumnType("numeric(14,2)");
+            p.Property(x => x.ValorLiquido).HasColumnType("numeric(14,2)");
+            p.Property(x => x.Situacao).HasConversion<string>().HasMaxLength(20);
+            p.HasOne<Importacao>().WithMany().HasForeignKey(x => x.ImportacaoId).OnDelete(DeleteBehavior.Restrict);
+            p.HasIndex(x => x.ImportacaoId);
+        });
+
         modelo.Entity<Trabalho>(t =>
         {
             t.ToTable("trabalhos");
