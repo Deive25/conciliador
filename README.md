@@ -9,7 +9,8 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 
 - **1.1 Esqueleto (concluído, PR #1 com o CI verde):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
 - **1.2 Leitura dos arquivos (revisão independente aprovada; falta o PR):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
-- Ainda não existem: importação, casamento e relatório (1.3 em diante).
+- **1.3 Importação idempotente e fila, parte 1 (envio e consultas, em revisão):** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação. A parte 2 (a fila e o processador) vem em seguida.
+- Ainda não existem: o processamento do arquivo, o casamento e o relatório.
 
 ## Como rodar
 Precisa do Docker.
@@ -24,6 +25,12 @@ docker compose up --build
 - Documentação interativa: <http://localhost:5090/scalar> (o OpenAPI está em `/openapi/v1.json`).
 - O Worker avisa no log que está pronto: `docker compose logs worker` mostra "Processador pronto.".
 - O banco fica na porta 5434 do computador.
+- Os arquivos enviados ficam num volume (`entrada`, montado em `/dados/entrada` na API e no Worker).
+- Enviar um arquivo (os de exemplo estão em `exemplos/`; o `tipo` é `vendas` ou `recebiveis`):
+  ```bash
+  curl -i -F "arquivo=@exemplos/vendas.csv" "http://localhost:5090/importacoes?tipo=vendas"
+  ```
+  Responde 202 com `Location: /importacoes/{id}` na primeira vez e 200 com a mesma importação se o mesmo arquivo for enviado de novo. `curl http://localhost:5090/importacoes` lista as 50 mais recentes.
 - Sem o `.env` (ou sem a senha), o Compose para com "Defina POSTGRES_PASSWORD no .env".
 - Para apagar tudo, inclusive os dados: `docker compose down -v`.
 
@@ -44,18 +51,19 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API, o Worker que espera o banco, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; a pasta de entrada, a fila e o casamento chegam do 1.3 em diante.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações, 1.3), o Worker que espera o banco, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; o Worker ainda não consome a fila (parte 2 do 1.3), e o casamento vem depois.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência (o vencimento da parcela e a leitura dos dois arquivos).
-- `src/Conciliador.Processamento`: EF Core, migrações e o processador de trabalhos, compartilhados pela API e pelo Worker.
-- `src/Conciliador.Api`: Minimal APIs, `/saude`, ProblemDetails e a documentação.
+- `src/Conciliador.Processamento`: EF Core, migrações, o recebimento dos arquivos (`Importacoes/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
+- `src/Conciliador.Api`: Minimal APIs (`/saude` e `/importacoes`), ProblemDetails e a documentação.
 - `src/Conciliador.Worker`: um *host* que só roda o processador.
 
 ## Decisões
 - [0001. Estrutura da solução](docs/decisoes/0001-estrutura-da-solucao.md)
 - [0002. Migrações na API e Worker que espera](docs/decisoes/0002-migracoes-na-api-e-worker-que-espera.md)
 - [0003. Leitura dos arquivos](docs/decisoes/0003-leitura-dos-arquivos.md)
+- [0004. Envio dos arquivos e idempotência](docs/decisoes/0004-envio-e-idempotencia.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -70,8 +78,12 @@ A API recebe os arquivos e grava cada pedido como um trabalho numa tabela do Pos
 - **Por que o CsvHelper 33, e não o 34?** O 34 é uma reescrita voltada a desempenho, sem o `CsvParser` em que a leitura se apoia. Fixar a 33.1.0 manteve o desenho aprovado; migrar mexe só na classe comum de leitura (ADR 0003).
 - **Como saber se os exemplos estão certos antes de existir o casamento?** Cada caso tem a divergência esperada no `exemplos/gabarito.csv`. A revisão independente recalculou à mão as taxas, os vencimentos e o casamento de todos os casos. O teste automático do gabarito entra no 1.4.
 
+- **Como o envio evita guardar o arquivo na memória?** A rota lê o corpo com o `MultipartReader` e copia a seção `arquivo` direto para a pasta, bloco a bloco, passando cada bloco por um SHA-256 incremental. Sem `IFormFile`: acima de 64 KB ele grava um temporário, e a cópia seria uma segunda gravação.
+- **E se o mesmo arquivo chegar duas vezes ao mesmo tempo?** Um índice único parcial (`tipo`, `sha256`, só as importações que não falharam) deixa passar um só. Quem perde a corrida apaga a própria cópia e devolve a importação vencedora com 200. Uma trava em memória não valeria com duas instâncias da API.
+- **Por que o arquivo é gravado antes do `INSERT`?** Para nunca existir um trabalho na fila sem o arquivo. Se o `INSERT` falha, o arquivo é apagado; o pior caso é um arquivo órfão, que não faz mal.
+
 ## Próximos passos
-- **1.3:** importação idempotente com a fila (envio, SHA-256, trabalhos com `SKIP LOCKED`, `COPY` e as regras de conjunto dos arquivos).
+- **1.3, parte 2:** a fila e o processador (trabalhos com `SKIP LOCKED`, `COPY`, as regras de conjunto dos arquivos e "a mais nova vence").
 - Depois, o casamento e as divergências (1.4), conforme a §9 da spec.
 
 ## Como foi feito
