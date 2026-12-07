@@ -20,6 +20,8 @@ RUN dotnet publish src/Conciliador.Api/Conciliador.Api.csproj -c Release --no-re
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
 WORKDIR /app
 COPY --from=build /publicado/api .
+# A pasta de entrada nasce com o dono sem privilégio, e o volume nomeado herda essa permissão na 1ª vez.
+RUN mkdir -p /dados/entrada && chown $APP_UID /dados/entrada
 USER $APP_UID
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
@@ -29,5 +31,6 @@ ENTRYPOINT ["dotnet", "Conciliador.Api.dll"]
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS worker
 WORKDIR /app
 COPY --from=build /publicado/worker .
+RUN mkdir -p /dados/entrada && chown $APP_UID /dados/entrada
 USER $APP_UID
 ENTRYPOINT ["dotnet", "Conciliador.Worker.dll"]

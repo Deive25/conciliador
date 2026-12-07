@@ -1,4 +1,5 @@
 using Conciliador.Processamento.Dados;
+using Conciliador.Processamento.Importacoes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,7 +10,7 @@ namespace Conciliador.Processamento;
 public static class ConfiguracaoDoProcessamento
 {
     /// <summary>
-    /// Registra o que a API e o Worker têm em comum: o banco, o relógio e o processador.
+    /// Registra o que a API e o Worker têm em comum: o banco, o relógio, o recebimento de arquivos e o processador.
     /// A connection string é obrigatória e não tem valor padrão: sem ela, a subida falha dizendo o que configurar.
     /// </summary>
     /// <param name="comProcessador">
@@ -32,6 +33,10 @@ public static class ConfiguracaoDoProcessamento
 
         // Um relógio só para o sistema inteiro (e para os testes trocarem por um falso).
         servicos.TryAddSingleton(TimeProvider.System);
+
+        // Lidas só quando alguém pede (e não na subida), para os testes poderem configurar antes de usar.
+        servicos.TryAddSingleton(provedor => OpcoesDeImportacao.De(provedor.GetRequiredService<IConfiguration>()));
+        servicos.AddScoped<ReceptorDeImportacoes>();
 
         if (comProcessador)
         {

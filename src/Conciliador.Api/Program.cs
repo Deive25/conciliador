@@ -1,4 +1,5 @@
 using Conciliador.Api.Erros;
+using Conciliador.Api.Importacoes;
 using Conciliador.Processamento;
 using Conciliador.Processamento.Dados;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,7 @@ app.UseStatusCodePages();
 app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapHealthChecks("/saude");
+app.MapImportacoes();
 
 // Uma API só aplica as migrações, na subida; o Worker apenas espera por elas (ADR 0002).
 if (app.Configuration.GetValue("Banco:AplicarMigracoesNaSubida", true))

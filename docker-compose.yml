@@ -33,6 +33,9 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
       # No Compose quem processa é o Worker; a API só aplica as migrações (ADR 0002).
       Processamento__NaApi: "false"
+      Importacao__PastaDeEntrada: /dados/entrada
+    volumes:
+      - entrada:/dados/entrada
 
   worker:
     build:
@@ -47,6 +50,10 @@ services:
     environment:
       ConnectionStrings__Conciliador: Host=banco;Database=${POSTGRES_DB:-conciliador};Username=${POSTGRES_USER:-conciliador}
       PGPASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      Importacao__PastaDeEntrada: /dados/entrada
+    volumes:
+      - entrada:/dados/entrada
 
 volumes:
   dados-banco:
+  entrada:
