@@ -9,8 +9,10 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 
 - **1.1 Esqueleto (concluído, PR #1 com o CI verde):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
 - **1.2 Leitura dos arquivos (concluído, PR #2 com o CI verde):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
-- **1.3 Importação idempotente e fila, parte 1 (envio e consultas; revisão independente aprovada, falta o PR):** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação. A parte 2 (a fila e o processador) vem em seguida.
-- Ainda não existem: o processamento do arquivo, o casamento e o relatório.
+- **1.3 Importação idempotente e fila (concluído nas duas partes):**
+  - **Envio e consultas:** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação.
+  - **Fila e processador:** o Worker (ou a API, com `Processamento:NaApi=true`) pega cada trabalho com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming*, grava por `COPY` numa tabela temporária, confere as regras de conjunto em SQL e grava em `vendas` e `parcelas` com `ON CONFLICT`, numa transação só. Um arquivo com erro não grava nada, a importação mais nova vence em qualquer ordem de processamento, e uma falha no meio gera até 3 tentativas.
+- Ainda não existem: o casamento das vendas com as parcelas e o relatório.
 
 ## Como rodar
 Precisa do Docker.
@@ -51,11 +53,11 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações, 1.3), o Worker que espera o banco, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; o Worker ainda não consome a fila (parte 2 do 1.3), e o casamento vem depois.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações), o Worker que consome a fila e importa os arquivos, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; o casamento vem depois.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência (o vencimento da parcela e a leitura dos dois arquivos).
-- `src/Conciliador.Processamento`: EF Core, migrações, o recebimento dos arquivos (`Importacoes/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
+- `src/Conciliador.Processamento`: EF Core, migrações, o recebimento e a importação dos arquivos (`Importacoes/`), a fila (`Fila/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
 - `src/Conciliador.Api`: Minimal APIs (`/saude` e `/importacoes`), ProblemDetails e a documentação.
 - `src/Conciliador.Worker`: um *host* que só roda o processador.
 
@@ -64,6 +66,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - [0002. Migrações na API e Worker que espera](docs/decisoes/0002-migracoes-na-api-e-worker-que-espera.md)
 - [0003. Leitura dos arquivos](docs/decisoes/0003-leitura-dos-arquivos.md)
 - [0004. Envio dos arquivos e idempotência](docs/decisoes/0004-envio-e-idempotencia.md)
+- [0005. Fila no PostgreSQL e importação com `COPY`](docs/decisoes/0005-fila-no-postgresql.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -81,9 +84,11 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **E se o mesmo arquivo chegar duas vezes ao mesmo tempo?** Um índice único parcial (`tipo`, `sha256`, só as importações que não falharam) deixa passar um só. Quem perde a corrida apaga a própria cópia e devolve a importação vencedora com 200. Uma trava em memória não valeria com duas instâncias da API.
 - **Por que o arquivo é gravado antes do `INSERT`?** Para nunca existir um trabalho na fila sem o arquivo. Se o `INSERT` falha, o arquivo é apagado; o pior caso é um arquivo órfão, que não faz mal.
 - **Um envio cortado no meio é erro de quem?** De quem enviou: responde 400, e o arquivo parcial é apagado. Já uma falha ao gravar na pasta é do servidor e continua 500. A revisão independente achou o envio cortado dando 500. A correção converte só as falhas de leitura do corpo, e não toda `IOException`, porque o 413 do Kestrel também é uma `IOException` e precisa continuar 413.
+- **Como dois processadores nunca pegam o mesmo trabalho?** Cada trabalho roda numa transação que o pega com `FOR UPDATE SKIP LOCKED`: quem chega depois pula a linha travada e pega a próxima. Se o processo cai, o PostgreSQL solta a trava, e o trabalho volta como estava, sem a coluna "processando" e sem prazo para vencer (ADR 0005).
+- **Como uma falha conta tentativa sem soltar o trabalho?** Um `SAVEPOINT` logo depois da trava: na exceção, a fila volta ao ponto (o que o trabalho gravou some), soma a tentativa e grava a mensagem, tudo ainda com a trava presa. Na 3ª, o trabalho e a importação ficam `Falhou`, e o reenvio do mesmo arquivo é liberado.
+- **E se duas importações trouxerem a mesma venda, e a antiga for processada por último?** Vence a de maior id (a ordem de chegada). O `ON CONFLICT … WHERE tabela.importacao_id < EXCLUDED.importacao_id` só deixa a mais nova sobrescrever, e ela vira a dona da linha mesmo com dados iguais; senão uma importação do meio venceria depois.
 
 ## Próximos passos
-- **1.3, parte 2:** a fila e o processador (trabalhos com `SKIP LOCKED`, `COPY`, as regras de conjunto dos arquivos e "a mais nova vence").
 - Depois, o casamento e as divergências (1.4), conforme a §9 da spec.
 
 ## Como foi feito
