@@ -1,4 +1,5 @@
 using Conciliador.Processamento.Dados;
+using Conciliador.Processamento.Fila;
 using Conciliador.Processamento.Importacoes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -37,6 +38,10 @@ public static class ConfiguracaoDoProcessamento
         // Lidas só quando alguém pede (e não na subida), para os testes poderem configurar antes de usar.
         servicos.TryAddSingleton(provedor => OpcoesDeImportacao.De(provedor.GetRequiredService<IConfiguration>()));
         servicos.AddScoped<ReceptorDeImportacoes>();
+        servicos.AddScoped<ImportadorDeArquivos>();
+
+        // A fila fica sempre registrada, mesmo sem o processador hospedado: os testes a chamam direto.
+        servicos.AddSingleton<FilaDeTrabalhos>();
 
         if (comProcessador)
         {
