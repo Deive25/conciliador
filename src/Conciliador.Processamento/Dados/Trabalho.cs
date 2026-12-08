@@ -3,6 +3,7 @@ namespace Conciliador.Processamento.Dados;
 public enum TipoDeTrabalho
 {
     Importacao,
+    Conciliacao,
 }
 
 public enum SituacaoDoTrabalho
@@ -12,7 +13,7 @@ public enum SituacaoDoTrabalho
     Falhou,
 }
 
-/// <summary>Uma linha da fila (spec §6). A parte 2 do 1.3 é quem a consome.</summary>
+/// <summary>Uma linha da fila (spec §6). O tipo diz o que ele é: uma importação ou uma conciliação.</summary>
 public class Trabalho
 {
     public long Id { get; set; }

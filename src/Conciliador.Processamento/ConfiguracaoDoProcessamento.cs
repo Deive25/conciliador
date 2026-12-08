@@ -1,3 +1,5 @@
+using Conciliador.Processamento.Conciliacoes;
+using Conciliador.Processamento.Contratos;
 using Conciliador.Processamento.Dados;
 using Conciliador.Processamento.Fila;
 using Conciliador.Processamento.Importacoes;
@@ -39,6 +41,11 @@ public static class ConfiguracaoDoProcessamento
         servicos.TryAddSingleton(provedor => OpcoesDeImportacao.De(provedor.GetRequiredService<IConfiguration>()));
         servicos.AddScoped<ReceptorDeImportacoes>();
         servicos.AddScoped<ImportadorDeArquivos>();
+
+        // O contrato e as conciliações (1.4).
+        servicos.AddScoped<ServicoDoContrato>();
+        servicos.AddScoped<CriadorDeConciliacoes>();
+        servicos.AddScoped<ExecutorDeConciliacoes>();
 
         // A fila fica sempre registrada, mesmo sem o processador hospedado: os testes a chamam direto.
         servicos.AddSingleton<FilaDeTrabalhos>();

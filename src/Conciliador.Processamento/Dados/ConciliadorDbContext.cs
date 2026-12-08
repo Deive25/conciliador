@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Conciliador.Processamento.Dados;
 
-/// <summary>Banco do Conciliador: a fila de trabalhos, as importações e as vendas e parcelas gravadas (1.3).</summary>
+/// <summary>Banco do Conciliador: a fila de trabalhos, as importações e as vendas e parcelas gravadas (1.3), o contrato e as conciliações (1.4).</summary>
 public class ConciliadorDbContext(DbContextOptions<ConciliadorDbContext> opcoes) : DbContext(opcoes)
 {
     /// <summary>Nome do índice que garante "o mesmo arquivo, uma importação só". O envio confere o nome na violação.</summary>
@@ -13,6 +13,10 @@ public class ConciliadorDbContext(DbContextOptions<ConciliadorDbContext> opcoes)
 
     public DbSet<VendaGravada> Vendas => Set<VendaGravada>();
     public DbSet<ParcelaGravada> Parcelas => Set<ParcelaGravada>();
+
+    public DbSet<CondicaoGravada> Condicoes => Set<CondicaoGravada>();
+    public DbSet<ConciliacaoGravada> Conciliacoes => Set<ConciliacaoGravada>();
+    public DbSet<DivergenciaGravada> Divergencias => Set<DivergenciaGravada>();
 
     protected override void OnModelCreating(ModelBuilder modelo)
     {
@@ -47,6 +51,34 @@ public class ConciliadorDbContext(DbContextOptions<ConciliadorDbContext> opcoes)
             p.Property(x => x.Situacao).HasConversion<string>().HasMaxLength(20);
             p.HasOne<Importacao>().WithMany().HasForeignKey(x => x.ImportacaoId).OnDelete(DeleteBehavior.Restrict);
             p.HasIndex(x => x.ImportacaoId);
+        });
+
+        modelo.Entity<CondicaoGravada>(c =>
+        {
+            c.ToTable("condicoes_contrato");
+            c.HasKey(x => new { x.Bandeira, x.Faixa });
+            c.Property(x => x.Bandeira).HasConversion<string>().HasMaxLength(20);
+            c.Property(x => x.Faixa).HasConversion<string>().HasMaxLength(20);
+            c.Property(x => x.Taxa).HasColumnType("numeric(5,2)");
+        });
+
+        modelo.Entity<ConciliacaoGravada>(c =>
+        {
+            c.ToTable("conciliacoes");
+            c.Property(x => x.Resumo).HasColumnType("jsonb");
+            c.HasOne(x => x.Trabalho).WithOne().HasForeignKey<ConciliacaoGravada>(x => x.TrabalhoId);
+            c.HasIndex(x => x.TrabalhoId).IsUnique();
+        });
+
+        modelo.Entity<DivergenciaGravada>(d =>
+        {
+            d.ToTable("divergencias");
+            d.Property(x => x.Tipo).HasConversion<string>().HasMaxLength(30);
+            d.Property(x => x.IdVenda).HasMaxLength(40);
+            d.Property(x => x.Valor).HasColumnType("numeric(14,2)");
+            d.Property(x => x.Detalhe).HasColumnType("jsonb");
+            d.HasOne<ConciliacaoGravada>().WithMany().HasForeignKey(x => x.ConciliacaoId).OnDelete(DeleteBehavior.Cascade);
+            d.HasIndex(x => new { x.ConciliacaoId, x.Tipo });
         });
 
         modelo.Entity<Trabalho>(t =>
