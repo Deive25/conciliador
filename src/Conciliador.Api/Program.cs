@@ -1,3 +1,4 @@
+using Conciliador.Api.Conciliacoes;
 using Conciliador.Api.Contratos;
 using Conciliador.Api.Erros;
 using Conciliador.Api.Importacoes;
@@ -43,6 +44,7 @@ app.MapScalarApiReference();
 app.MapHealthChecks("/saude");
 app.MapImportacoes();
 app.MapContrato();
+app.MapConciliacoes();
 
 // Uma API só aplica as migrações, na subida; o Worker apenas espera por elas (ADR 0002).
 if (app.Configuration.GetValue("Banco:AplicarMigracoesNaSubida", true))

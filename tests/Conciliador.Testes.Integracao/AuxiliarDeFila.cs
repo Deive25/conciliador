@@ -176,11 +176,14 @@ internal sealed class AuxiliarDeFila(FabricaDaApi fabrica)
     public FilaDeTrabalhos Fila => fabrica.Services.GetRequiredService<FilaDeTrabalhos>();
 
     /// <summary>Envia pelo <c>POST /importacoes</c> (como o cliente real) e devolve o id da importação.</summary>
-    public async Task<long> EnviarAsync(string tipo, string conteudo)
+    public Task<long> EnviarAsync(string tipo, string conteudo) => EnviarAsync(tipo, Encoding.UTF8.GetBytes(conteudo));
+
+    /// <summary>O mesmo envio, com os bytes do arquivo como estão (os exemplos têm BOM).</summary>
+    public async Task<long> EnviarAsync(string tipo, byte[] conteudo)
     {
         using var cliente = fabrica.CreateClient();
         using var formulario = new MultipartFormDataContent();
-        var arquivo = new ByteArrayContent(Encoding.UTF8.GetBytes(conteudo));
+        var arquivo = new ByteArrayContent(conteudo);
         arquivo.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
         formulario.Add(arquivo, "arquivo", "teste.csv");
 
