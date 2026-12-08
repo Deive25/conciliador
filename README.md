@@ -9,10 +9,13 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 
 - **1.1 Esqueleto (concluído, PR #1 com o CI verde):** solução .NET 10, a regra do vencimento da parcela, o banco com a migração inicial, `/saude`, erros em ProblemDetails, OpenAPI com Scalar, o Worker que espera o banco, Docker Compose e CI.
 - **1.2 Leitura dos arquivos (concluído, PR #2 com o CI verde):** o `Dominio` lê as vendas da loja e o extrato da adquirente por *streaming*, com os erros por linha e coluna em português. Os formatos estão em [`docs/formatos.md`](docs/formatos.md), e os arquivos de exemplo, com o gabarito das divergências, em [`exemplos/`](exemplos).
-- **1.3 Importação idempotente e fila (concluído em duas partes; a primeira no PR #3, com o CI verde):**
+- **1.3 Importação idempotente e fila (concluído em duas partes, PRs #3 e #4 com o CI verde):**
   - **Envio e consultas:** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação.
   - **Fila e processador:** o Worker (ou a API, com `Processamento:NaApi=true`) pega cada trabalho com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming*, grava por `COPY` numa tabela temporária, confere as regras de conjunto em SQL e grava em `vendas` e `parcelas` com `ON CONFLICT`, numa transação só. Um arquivo com erro não grava nada, a importação mais nova vence em qualquer ordem de processamento, e uma falha no meio gera até 3 tentativas.
-- Ainda não existem: o casamento das vendas com as parcelas e o relatório.
+- **1.4 Contrato e casamento (em duas partes):**
+  - **O núcleo no domínio (parte 1):** o `Dominio` casa as vendas com as transações em duas passadas: primeiro pelo NSU e, para o que sobrar, pelo valor, pela bandeira, pela faixa e pelas parcelas, a até 24 h. Ele confere a taxa e o prazo do contrato, aponta as 9 divergências e monta o resumo. Os exemplos dão exatamente o gabarito, e a mesma entrada em qualquer ordem dá o mesmo resultado.
+  - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato` e o trabalho de conciliação na fila, ainda por fazer.
+- Ainda não existem: as rotas do contrato e da conciliação (parte 2 do 1.4) e o relatório (1.5).
 
 ## Como rodar
 Precisa do Docker.
@@ -55,10 +58,10 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações), o Worker que consome a fila e importa os arquivos, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2)**; o casamento vem depois.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações), o Worker que consome a fila e importa os arquivos, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2), o contrato e o casamento (1.4, parte 1)**. A conciliação pela API vem na parte 2 do 1.4.
 
 ## Estrutura
-- `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência (o vencimento da parcela e a leitura dos dois arquivos).
+- `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência: o vencimento da parcela, a leitura dos dois arquivos, o contrato (`Contratos/`) e o casamento com as divergências e o resumo (`Conciliacoes/`).
 - `src/Conciliador.Processamento`: EF Core, migrações, o recebimento e a importação dos arquivos (`Importacoes/`), a fila (`Fila/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
 - `src/Conciliador.Api`: Minimal APIs (`/saude` e `/importacoes`), ProblemDetails e a documentação.
 - `src/Conciliador.Worker`: um *host* que só roda o processador.
@@ -69,6 +72,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - [0003. Leitura dos arquivos](docs/decisoes/0003-leitura-dos-arquivos.md)
 - [0004. Envio dos arquivos e idempotência](docs/decisoes/0004-envio-e-idempotencia.md)
 - [0005. Fila no PostgreSQL e importação com `COPY`](docs/decisoes/0005-fila-no-postgresql.md)
+- [0006. Casamento em duas passadas no domínio](docs/decisoes/0006-casamento-em-duas-passadas.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -81,7 +85,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **O que acontece com um CSV salvo pelo Excel em Windows-1252?** O leitor lê em UTF-8 estrito e para com "O arquivo não está em UTF-8. No Excel, salve como CSV UTF-8", em vez de trocar o `ç` por `�` sem avisar.
 - **E um arquivo sem quebra de linha, ou com aspas que nunca fecham?** Nenhum campo passa de 1.000 caracteres, então o leitor para cedo, sem ler o resto. A revisão independente achou que, com aspas abertas, o erro apontava a linha onde o limite estourou, longe da causa. Agora ele aponta a linha onde o registro começou.
 - **Por que o CsvHelper 33, e não o 34?** O 34 é uma reescrita voltada a desempenho, sem o `CsvParser` em que a leitura se apoia. Fixar a 33.1.0 manteve o desenho aprovado; migrar mexe só na classe comum de leitura (ADR 0003).
-- **Como saber se os exemplos estão certos antes de existir o casamento?** Cada caso tem a divergência esperada no `exemplos/gabarito.csv`. A revisão independente recalculou à mão as taxas, os vencimentos e o casamento de todos os casos. O teste automático do gabarito entra no 1.4.
+- **Como saber se os exemplos estão certos antes de existir o casamento?** Cada caso tem a divergência esperada no `exemplos/gabarito.csv`. A revisão independente recalculou à mão as taxas, os vencimentos e o casamento de todos os casos. Desde o 1.4, um teste roda o casamento sobre os exemplos e compara o resultado com o gabarito, sem nenhuma divergência a mais nem a menos.
 - **Como o envio evita guardar o arquivo na memória?** A rota lê o corpo com o `MultipartReader` e copia a seção `arquivo` direto para a pasta, bloco a bloco, passando cada bloco por um SHA-256 incremental. Sem `IFormFile`: acima de 64 KB ele grava um temporário, e a cópia seria uma segunda gravação.
 - **E se o mesmo arquivo chegar duas vezes ao mesmo tempo?** Um índice único parcial (`tipo`, `sha256`, só as importações que não falharam) deixa passar um só. Quem perde a corrida apaga a própria cópia e devolve a importação vencedora com 200. Uma trava em memória não valeria com duas instâncias da API.
 - **Por que o arquivo é gravado antes do `INSERT`?** Para nunca existir um trabalho na fila sem o arquivo. Se o `INSERT` falha, o arquivo é apagado; o pior caso é um arquivo órfão, que não faz mal.
@@ -92,9 +96,16 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **Como saber quantas linhas eram novas, atualizadas ou sem mudança, se o PostgreSQL 17 não devolve o valor antigo?** Num comando só: uma CTE lê as linhas que já existiam antes do `INSERT … ON CONFLICT`, e o `xmax = 0` do `RETURNING` separa a linha inserida da atualizada. O que a importação mais nova já tinha gravado não volta no `RETURNING` e conta como "sem mudança".
 - **Como testar uma falha no meio sem colocar um gancho no código?** Pelo próprio banco: o teste cria um *trigger* que lança erro enquanto o `nextval` de uma sequência for menor que N. A sequência não volta no `ROLLBACK`, então dá para falhar uma vez (e ver a nova tentativa concluir) ou sempre (e ver o `Falhou` na 3ª).
 - **O que a revisão independente achou na fila?** Dois pontos que os testes pequenos não pegavam. Um arquivo de 1,5 milhão de linhas estourava o tempo limite padrão de 30 s do Npgsql nas 3 tentativas e era apagado. Agora cada comando da importação tem 10 min, configuráveis, e o estouro grava uma mensagem clara. E, com a conexão derrubada no meio, o log mostrava o erro do `ROLLBACK`, e não o motivo real. Agora a fila relança a exceção original.
+- **Como o sistema decide qual transação é de qual venda?** Em duas passadas. Primeiro, pelo NSU, que é o número da transação na maquininha. Para o que sobrar, pela chave (valor, bandeira, faixa e parcelas) e pelo horário, a até 24 h. Nessa segunda passada, casa quem é o mais próximo do outro nos dois sentidos, sem empate, em rodadas até não surgir par novo (ADR 0006).
+- **E os dois cafés iguais no mesmo minuto?** A loja grava só os minutos, então distâncias que diferem em até 2 min empatam. O sistema só escolhe quando a escolha não muda o resultado: dois cafés pagos casam em ordem. Se um deles foi cancelado na loja, a escolha decidiria entre "tudo certo" e "cancelada e cobrada", e por isso os dois viram "a conferir", com as transações candidatas.
+- **Como garantir que a ordem das linhas não muda o resultado?** A função ordena tudo por horário e identificador antes de começar, e cada rodada olha uma fotografia do que está livre. Um teste de propriedade embaralha as vendas e as parcelas 20 vezes, com semente fixa, e compara o resultado inteiro serializado.
+- **Por que o casamento fica no domínio, e não em SQL?** Porque é a regra mais delicada do sistema: em C# puro, sem banco e sem relógio, cada regra tem um teste que roda em milissegundos, e a revisão reproduziu as bordas (24 h exatas, 2 min exatos) num projeto à parte. O banco só entrega os dados do período.
+- **Como não comparar todas as vendas com todas as transações?** Um dicionário pelo NSU na 1ª passada e, na 2ª, grupos por chave, com listas em ordem de horário e busca binária na janela de 24 h. O caso comum é O(n log n); o 1.6 mede com 100 mil vendas e 150 mil parcelas.
+- **Por que `MidpointRounding.AwayFromZero` na taxa?** O contrato manda arredondar "meio para cima", e o `Math.Round` do .NET arredonda para o par por padrão: 4,485 viraria 4,48, e não 4,49. Um teste troca um pelo outro de propósito e falha, o que prova que a regra está coberta.
 
 ## Próximos passos
-- O casamento e as divergências (1.4), conforme a §9 da spec.
+- A parte 2 do 1.4: o contrato pela API (`GET/PUT /contrato`, com o exemplo criado na subida) e a conciliação como trabalho na fila, com o resumo.
+- Depois, o relatório e a página (1.5), conforme a §9 da spec.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.
