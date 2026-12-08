@@ -1,6 +1,8 @@
+using Conciliador.Api.Contratos;
 using Conciliador.Api.Erros;
 using Conciliador.Api.Importacoes;
 using Conciliador.Processamento;
+using Conciliador.Processamento.Contratos;
 using Conciliador.Processamento.Dados;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
@@ -40,6 +42,7 @@ app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapHealthChecks("/saude");
 app.MapImportacoes();
+app.MapContrato();
 
 // Uma API só aplica as migrações, na subida; o Worker apenas espera por elas (ADR 0002).
 if (app.Configuration.GetValue("Banco:AplicarMigracoesNaSubida", true))
@@ -47,6 +50,9 @@ if (app.Configuration.GetValue("Banco:AplicarMigracoesNaSubida", true))
     await using var escopo = app.Services.CreateAsyncScope();
     var banco = escopo.ServiceProvider.GetRequiredService<ConciliadorDbContext>();
     await banco.Database.MigrateAsync();
+
+    // O contrato de exemplo, só se ainda não houver contrato. O Worker não cria (ADR 0002: quem prepara o banco é a API).
+    await escopo.ServiceProvider.GetRequiredService<ServicoDoContrato>().CriarExemploSeVazioAsync(CancellationToken.None);
 }
 
 app.Run();

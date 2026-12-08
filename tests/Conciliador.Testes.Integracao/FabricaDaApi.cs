@@ -1,3 +1,4 @@
+using Conciliador.Processamento.Contratos;
 using Conciliador.Processamento.Dados;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -27,7 +28,7 @@ public sealed class FabricaDaApi : WebApplicationFactory<Program>, IAsyncLifetim
     public async ValueTask InitializeAsync() => await _banco.StartAsync();
 
     /// <summary>
-    /// Esvazia as tabelas e a pasta de entrada. Os testes que contam linhas ou arquivos chamam isto antes,
+    /// Esvazia as tabelas (e restaura o contrato de exemplo) e a pasta de entrada. Os testes que contam linhas ou arquivos chamam isto antes,
     /// porque a coleção divide um banco e uma pasta só (e os testes da coleção rodam um de cada vez).
     /// </summary>
     public async Task LimparAsync(CancellationToken parada)
@@ -35,7 +36,9 @@ public sealed class FabricaDaApi : WebApplicationFactory<Program>, IAsyncLifetim
         await using (var escopo = Services.CreateAsyncScope())
         {
             var banco = escopo.ServiceProvider.GetRequiredService<ConciliadorDbContext>();
-            await banco.Database.ExecuteSqlRawAsync("TRUNCATE trabalhos, importacoes, vendas, parcelas CASCADE", parada);
+            await banco.Database.ExecuteSqlRawAsync("TRUNCATE trabalhos, importacoes, vendas, parcelas, condicoes_contrato, conciliacoes, divergencias CASCADE", parada);
+            // A coleção divide o banco: todo teste começa com o contrato de exemplo, como numa API recém-subida.
+            await escopo.ServiceProvider.GetRequiredService<ServicoDoContrato>().CriarExemploSeVazioAsync(parada);
         }
 
         if (Directory.Exists(PastaDeEntrada))

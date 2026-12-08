@@ -22,6 +22,121 @@ namespace Conciliador.Processamento.Dados.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Conciliador.Processamento.Dados.ConciliacaoGravada", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateOnly>("Ate")
+                        .HasColumnType("date")
+                        .HasColumnName("ate");
+
+                    b.Property<DateTimeOffset>("CriadaEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criada_em");
+
+                    b.Property<DateOnly>("De")
+                        .HasColumnType("date")
+                        .HasColumnName("de");
+
+                    b.Property<string>("Resumo")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("resumo");
+
+                    b.Property<long>("TrabalhoId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("trabalho_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_conciliacoes");
+
+                    b.HasIndex("TrabalhoId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_conciliacoes_trabalho_id");
+
+                    b.ToTable("conciliacoes", (string)null);
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.CondicaoGravada", b =>
+                {
+                    b.Property<string>("Bandeira")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("bandeira");
+
+                    b.Property<string>("Faixa")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("faixa");
+
+                    b.Property<int>("PrazoDias")
+                        .HasColumnType("integer")
+                        .HasColumnName("prazo_dias");
+
+                    b.Property<decimal>("Taxa")
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("taxa");
+
+                    b.HasKey("Bandeira", "Faixa")
+                        .HasName("pk_condicoes_contrato");
+
+                    b.ToTable("condicoes_contrato", (string)null);
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.DivergenciaGravada", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ConciliacaoId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conciliacao_id");
+
+                    b.Property<DateOnly>("Data")
+                        .HasColumnType("date")
+                        .HasColumnName("data");
+
+                    b.Property<string>("Detalhe")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("detalhe");
+
+                    b.Property<string>("IdVenda")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("id_venda");
+
+                    b.PrimitiveCollection<long[]>("Nsus")
+                        .IsRequired()
+                        .HasColumnType("bigint[]")
+                        .HasColumnName("nsus");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("tipo");
+
+                    b.Property<decimal>("Valor")
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("valor");
+
+                    b.HasKey("Id")
+                        .HasName("pk_divergencias");
+
+                    b.HasIndex("ConciliacaoId", "Tipo")
+                        .HasDatabaseName("ix_divergencias_conciliacao_id_tipo");
+
+                    b.ToTable("divergencias", (string)null);
+                });
+
             modelBuilder.Entity("Conciliador.Processamento.Dados.Importacao", b =>
                 {
                     b.Property<long>("Id")
@@ -277,6 +392,28 @@ namespace Conciliador.Processamento.Dados.Migrations
                         .HasDatabaseName("ix_vendas_importacao_id");
 
                     b.ToTable("vendas", (string)null);
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.ConciliacaoGravada", b =>
+                {
+                    b.HasOne("Conciliador.Processamento.Dados.Trabalho", "Trabalho")
+                        .WithOne()
+                        .HasForeignKey("Conciliador.Processamento.Dados.ConciliacaoGravada", "TrabalhoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_conciliacoes_trabalhos_trabalho_id");
+
+                    b.Navigation("Trabalho");
+                });
+
+            modelBuilder.Entity("Conciliador.Processamento.Dados.DivergenciaGravada", b =>
+                {
+                    b.HasOne("Conciliador.Processamento.Dados.ConciliacaoGravada", null)
+                        .WithMany()
+                        .HasForeignKey("ConciliacaoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_divergencias_conciliacoes_conciliacao_id");
                 });
 
             modelBuilder.Entity("Conciliador.Processamento.Dados.Importacao", b =>
