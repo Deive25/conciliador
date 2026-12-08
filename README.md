@@ -12,10 +12,10 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 - **1.3 Importação idempotente e fila (concluído em duas partes, PRs #3 e #4 com o CI verde):**
   - **Envio e consultas:** `POST /importacoes` grava o arquivo na pasta de entrada sem guardá-lo na memória, calcula o SHA-256 na mesma leitura e devolve a importação que já existe quando o mesmo arquivo chega de novo, também em envios simultâneos. `GET /importacoes` e `GET /importacoes/{id}` mostram a situação.
   - **Fila e processador:** o Worker (ou a API, com `Processamento:NaApi=true`) pega cada trabalho com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming*, grava por `COPY` numa tabela temporária, confere as regras de conjunto em SQL e grava em `vendas` e `parcelas` com `ON CONFLICT`, numa transação só. Um arquivo com erro não grava nada, a importação mais nova vence em qualquer ordem de processamento, e uma falha no meio gera até 3 tentativas.
-- **1.4 Contrato e casamento (em duas partes):**
+- **1.4 Contrato e casamento (concluído em duas partes; a parte 1 no PR #5, com o CI verde):**
   - **O núcleo no domínio (parte 1):** o `Dominio` casa as vendas com as transações em duas passadas: primeiro pelo NSU e, para o que sobrar, pelo valor, pela bandeira, pela faixa e pelas parcelas, a até 24 h. Ele confere a taxa e o prazo do contrato, aponta as 9 divergências e monta o resumo. Os exemplos dão exatamente o gabarito, e a mesma entrada em qualquer ordem dá o mesmo resultado.
-  - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato` e o trabalho de conciliação na fila, ainda por fazer.
-- Ainda não existem: as rotas do contrato e da conciliação (parte 2 do 1.4) e o relatório (1.5).
+  - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato`, com o contrato de exemplo criado na subida, e `POST /conciliacoes`, que vira um trabalho na fila. A conciliação espera as importações enviadas antes dela, lê os dados num retrato consistente do banco e grava as divergências e o resumo. Os exemplos dão exatamente o gabarito de ponta a ponta, pela API.
+- Ainda não existem: a lista paginada das divergências, o CSV e a página (1.5).
 
 ## Como rodar
 Precisa do Docker.
@@ -37,6 +37,18 @@ docker compose up --build
   ```
   Responde 202 com `Location: /importacoes/{id}` na primeira vez e 200 com a mesma importação se o mesmo arquivo for enviado de novo. `curl http://localhost:5090/importacoes` lista as 50 mais recentes.
 - Em poucos segundos o Worker processa o arquivo: `curl http://localhost:5090/importacoes/1` mostra a situação `concluido` e as contagens (19 vendas lidas no exemplo). Um arquivo com erro fica `falhou`, com os 100 primeiros erros (linha, coluna e mensagem) e o total, e nada é gravado.
+- O contrato de taxa e prazo: na primeira subida, a API cria o de exemplo (as 5 bandeiras e as 4 faixas de [`docs/formatos.md`](docs/formatos.md)). `curl http://localhost:5090/contrato` mostra as condições. O `PUT` troca o contrato inteiro e aceita um contrato parcial:
+  ```bash
+  curl -i -X PUT http://localhost:5090/contrato -H "Content-Type: application/json" \
+    -d '{"condicoes":[{"bandeira":"VISA","faixa":"CreditoAVista","taxa":2.99,"prazoDias":30}]}'
+  ```
+  A bandeira vai como nos arquivos (`VISA`, `MASTERCARD`, `ELO`, `AMEX`, `HIPERCARD`) e a faixa como `Debito`, `CreditoAVista`, `Parcelado2a6` ou `Parcelado7a12`. Um contrato inválido responde 400 com todos os erros por campo (por exemplo, `condicoes[0].taxa`), e o anterior fica intacto.
+- Conciliar um período (no máximo 31 dias), depois de enviar os dois exemplos (`exemplos/recebiveis.csv` com `tipo=recebiveis`):
+  ```bash
+  curl -i -X POST http://localhost:5090/conciliacoes -H "Content-Type: application/json" \
+    -d '{"de":"2026-11-01","ate":"2026-11-30"}'
+  ```
+  Responde 202 com `Location: /conciliacoes/{id}`. A conciliação espera as importações enviadas antes dela. Quando ela termina, `curl http://localhost:5090/conciliacoes/1` mostra a situação `concluido` e o resumo: com os exemplos, 17 vendas no cartão, 18 transações, 13 pares (10 pelo NSU e 3 pelos atributos) e as 10 divergências do `exemplos/gabarito.csv`, contadas por tipo. `curl http://localhost:5090/conciliacoes` lista as 50 mais recentes. As divergências, uma a uma, ficam na tabela `divergencias` (a lista pela API e o CSV vêm no 1.5).
 - Configurações com padrão (no Compose, como variáveis de ambiente com `__`): `Importacao__TamanhoMaximoEmBytes` (200 MiB), `Importacao__TempoLimiteDoComando` (10 min por comando da importação) e `Processamento__IntervaloDeEspera` (2 s entre as consultas à fila vazia).
 - Sem o `.env` (ou sem a senha), o Compose para com "Defina POSTGRES_PASSWORD no .env".
 - Para apagar tudo, inclusive os dados: `docker compose down -v`.
@@ -58,12 +70,12 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (com o envio e a consulta das importações), o Worker que consome a fila e importa os arquivos, o banco e, no `Dominio`, a leitura dos dois arquivos (1.2), o contrato e o casamento (1.4, parte 1)**. A conciliação pela API vem na parte 2 do 1.4.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. A conciliação é outro trabalho da mesma fila: ela só é pega quando as importações anteriores terminaram, lê o período num retrato do banco, chama o casamento do `Dominio` e grava o resultado. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (importações, contrato e conciliações), o Worker que consome a fila, o banco e, no `Dominio`, a leitura dos dois arquivos, o contrato e o casamento.** O relatório das divergências e a página vêm no 1.5.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência: o vencimento da parcela, a leitura dos dois arquivos, o contrato (`Contratos/`) e o casamento com as divergências e o resumo (`Conciliacoes/`).
-- `src/Conciliador.Processamento`: EF Core, migrações, o recebimento e a importação dos arquivos (`Importacoes/`), a fila (`Fila/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
-- `src/Conciliador.Api`: Minimal APIs (`/saude` e `/importacoes`), ProblemDetails e a documentação.
+- `src/Conciliador.Processamento`: EF Core, migrações, o recebimento e a importação dos arquivos (`Importacoes/`), o contrato gravado (`Contratos/`), a criação e a execução das conciliações (`Conciliacoes/`), a fila (`Fila/`) e o processador de trabalhos, compartilhados pela API e pelo Worker.
+- `src/Conciliador.Api`: Minimal APIs (`/saude`, `/importacoes`, `/contrato` e `/conciliacoes`), ProblemDetails e a documentação.
 - `src/Conciliador.Worker`: um *host* que só roda o processador.
 
 ## Decisões
@@ -73,6 +85,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - [0004. Envio dos arquivos e idempotência](docs/decisoes/0004-envio-e-idempotencia.md)
 - [0005. Fila no PostgreSQL e importação com `COPY`](docs/decisoes/0005-fila-no-postgresql.md)
 - [0006. Casamento em duas passadas no domínio](docs/decisoes/0006-casamento-em-duas-passadas.md)
+- [0007. Conciliação na fila, com retrato e o esperado gravado](docs/decisoes/0007-conciliacao-na-fila.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -102,10 +115,13 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **Por que o casamento fica no domínio, e não em SQL?** Porque é a regra mais delicada do sistema: em C# puro, sem banco e sem relógio, cada regra tem um teste que roda em milissegundos, e a revisão reproduziu as bordas (24 h exatas, 2 min exatos) num projeto à parte. O banco só entrega os dados do período.
 - **Como não comparar todas as vendas com todas as transações?** Um dicionário pelo NSU na 1ª passada e, na 2ª, grupos por chave, com listas em ordem de horário e busca binária na janela de 24 h. O caso comum é O(n log n); o 1.6 mede com 100 mil vendas e 150 mil parcelas.
 - **Por que `MidpointRounding.AwayFromZero` na taxa?** O contrato manda arredondar "meio para cima", e o `Math.Round` do .NET arredonda para o par por padrão: 4,485 viraria 4,48, e não 4,49. Um teste troca um pelo outro de propósito e falha, o que prova que a regra está coberta.
+- **Como a conciliação não pega dados pela metade?** De dois jeitos. Primeiro, ela é um trabalho da mesma fila, e a consulta do `SKIP LOCKED` só a entrega quando não há importação pendente criada antes dela. Uma importação em andamento noutro processador ainda aparece pendente, então a conciliação espera, sem uma fila por tipo. Depois, ela lê as vendas, as parcelas e o contrato numa transação `REPEATABLE READ` somente leitura, numa conexão à parte: uma importação que termina no meio da leitura não aparece pela metade, e o MVCC do PostgreSQL faz isso sem travar as importações (ADR 0007).
+- **E se o contrato mudar depois de uma conciliação?** Cada divergência grava a taxa e o vencimento esperados da hora, em `jsonb`. Um teste troca o contrato depois e confere que o que foi gravado não mudou: o resultado antigo continua explicável.
+- **O que acontece com dois `PUT /contrato` ao mesmo tempo?** Sem cuidado, a união dos dois: com `READ COMMITTED`, o `DELETE` de um não vê as linhas que o outro acabou de inserir. A transação do `PUT` começa com `LOCK TABLE … SHARE ROW EXCLUSIVE`, que faz o segundo esperar o primeiro e não bloqueia as leituras. O teste dispara 8 `PUT` em paralelo, em 4 rodadas, e falha sem a trava.
+- **Por que os erros do `PUT /contrato` são montados à mão?** Com o *binding* do framework, um campo faltando ou um JSON quebrado daria um 400 genérico em inglês. O corpo chega com tudo opcional, o que falta vira um erro no próprio campo (`condicoes[2].taxa`), e as regras do contrato vêm do `Dominio`, que devolve todos os erros de uma vez.
 
 ## Próximos passos
-- A parte 2 do 1.4: o contrato pela API (`GET/PUT /contrato`, com o exemplo criado na subida) e a conciliação como trabalho na fila, com o resumo.
-- Depois, o relatório e a página (1.5), conforme a §9 da spec.
+- O relatório e a página (1.5): as divergências paginadas, o CSV por *streaming* e a página única, conforme a §9 da spec.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.
