@@ -27,6 +27,7 @@ public static class RotasDeConciliacoes
 
         grupo.MapGet("/{id:long}", Consultar)
             .WithSummary("Uma conciliação, com a situação e, quando concluída, o resumo.")
+            .Produces<ConciliacaoResposta>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return rotas;
