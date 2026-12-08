@@ -1,6 +1,8 @@
 using System.Text;
 
 using Conciliador.Dominio;
+using Conciliador.Dominio.Conciliacoes;
+using Conciliador.Dominio.Contratos;
 using Conciliador.Dominio.Recebiveis;
 using Conciliador.Dominio.Vendas;
 
@@ -8,7 +10,8 @@ namespace Conciliador.Testes.Unidade;
 
 /// <summary>
 /// Os arquivos de <c>exemplos/</c> (copiados para a saída pelo .csproj) precisam ser lidos sem erro, e o gabarito
-/// precisa ser coerente com eles. O teste que compara o gabarito com as divergências de verdade só chega no 1.4.
+/// precisa ser coerente com eles. O teste que compara o gabarito com as divergências de verdade é o
+/// <see cref="Exemplos_dao_exatamente_o_gabarito"/>, que roda o casamento do domínio (1.4).
 /// </summary>
 public class ExemplosTests
 {
@@ -20,7 +23,7 @@ public class ExemplosTests
         "PossivelCobrancaEmDobro", "EstornoSemCancelamento", "CanceladaECobrada", "AConferir",
     ];
 
-    private static async Task<List<Venda>> LerVendas()
+    internal static async Task<List<Venda>> LerVendas()
     {
         await using var arquivo = File.OpenRead(Path.Combine(Pasta, "vendas.csv"));
         var lidas = new List<Venda>();
@@ -33,7 +36,7 @@ public class ExemplosTests
         return lidas;
     }
 
-    private static async Task<List<Parcela>> LerParcelas()
+    internal static async Task<List<Parcela>> LerParcelas()
     {
         await using var arquivo = File.OpenRead(Path.Combine(Pasta, "recebiveis.csv"));
         var lidas = new List<Parcela>();
@@ -46,7 +49,7 @@ public class ExemplosTests
         return lidas;
     }
 
-    private static string[][] LerGabarito()
+    internal static string[][] LerGabarito()
     {
         var texto = File.ReadAllText(Path.Combine(Pasta, "gabarito.csv"), new UTF8Encoding(true, true));
         return texto.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -190,6 +193,52 @@ public class ExemplosTests
             Assert.Equal(brutos.OrderByDescending(b => b), brutos);
             Assert.True(brutos.Max() - brutos.Min() <= 0.01m);
         }
+    }
+
+    /// <summary>
+    /// O casamento do domínio, de 01 a 30/11/2026 com o contrato de exemplo, dá exatamente as 10 linhas do gabarito
+    /// (comparadas por tipo, id_venda e NSUs) e o resumo esperado.
+    /// </summary>
+    [Fact]
+    public async Task Exemplos_dao_exatamente_o_gabarito()
+    {
+        var resultado = Conciliacao.Executar(
+            new Periodo(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30)),
+            await LerVendas(),
+            await LerParcelas(),
+            Contrato.Exemplo,
+            ToleranciasDoCasamento.Padrao);
+
+        var esperado = LerGabarito().Select(l => $"{l[0]};{l[1]};{l[2]}").Order(StringComparer.Ordinal);
+        var obtido = resultado.Divergencias.Select(d => $"{d.Tipo};{d.IdVenda};{string.Join(' ', d.Nsus)}").Order(StringComparer.Ordinal);
+        Assert.Equal(esperado, obtido);
+
+        var resumo = resultado.Resumo;
+        Assert.Equal(new TotalDeVendas(17, 3985.20m), resumo.Vendas);
+        Assert.Equal(new TotalDeTransacoes(18, 3902.00m, 131.97m, 3770.03m), resumo.Transacoes);
+        Assert.Equal(10, resumo.ParesPeloNsu);
+        Assert.Equal(3, resumo.ParesPelosAtributos);
+        Assert.Equal(0, resumo.TransacoesSemCondicao);
+        Assert.Equal(
+            [
+                new TotalPorTipo(TipoDeDivergencia.VendaSemPagamento, 1, 215.00m),
+                new TotalPorTipo(TipoDeDivergencia.PagamentoSemVenda, 1, 48.30m),
+                new TotalPorTipo(TipoDeDivergencia.DadosDiferentes, 1, 120.00m),
+                new TotalPorTipo(TipoDeDivergencia.TaxaDiferente, 1, 1.50m),
+                new TotalPorTipo(TipoDeDivergencia.ForaDoPrazo, 1, 395.69m),
+                new TotalPorTipo(TipoDeDivergencia.PossivelCobrancaEmDobro, 1, 89.90m),
+                new TotalPorTipo(TipoDeDivergencia.EstornoSemCancelamento, 1, 330.00m),
+                new TotalPorTipo(TipoDeDivergencia.CanceladaECobrada, 1, 156.00m),
+                new TotalPorTipo(TipoDeDivergencia.AConferir, 2, 47.00m),
+            ],
+            resumo.Divergencias);
+
+        Assert.Equal(
+            ["V-001", "V-002", "V-004", "V-006", "V-009", "V-010", "V-011", "V-012", "V-013", "V-014"],
+            resultado.Pares.Where(p => p.Origem == OrigemDoPar.PeloNsu).Select(p => p.IdVenda).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["V-003", "V-005A", "V-005B"],
+            resultado.Pares.Where(p => p.Origem == OrigemDoPar.PelosAtributos).Select(p => p.IdVenda).Order(StringComparer.Ordinal));
     }
 
     private static (decimal Taxa, int Prazo) ContratoDeExemplo(Bandeira bandeira, Modalidade modalidade, int parcelas)
