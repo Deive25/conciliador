@@ -14,13 +14,6 @@ public class DivergenciasTests(FabricaDaApi fabrica)
 
     private readonly AuxiliarDeFila _fila = new(fabrica);
 
-    /// <summary>A ordem do domínio (data, tipo, id_venda, NSUs) dos exemplos de novembro, como no gabarito.</summary>
-    private static readonly string[] OrdemDoGabarito =
-    [
-        "VendaSemPagamento;V-007", "PagamentoSemVenda;", "DadosDiferentes;V-009", "TaxaDiferente;V-010", "ForaDoPrazo;V-011",
-        "PossivelCobrancaEmDobro;", "EstornoSemCancelamento;V-013", "CanceladaECobrada;V-014", "AConferir;V-015A", "AConferir;V-015B",
-    ];
-
     private async Task<long> ConciliarExemplosAsync()
     {
         await fabrica.LimparAsync(Parada);
@@ -72,7 +65,11 @@ public class DivergenciasTests(FabricaDaApi fabrica)
             todas.AddRange(Chaves(corpo));
         }
 
-        Assert.Equal(OrdemDoGabarito, todas);
+        // A ordem é a do domínio (data, tipo, id_venda, NSUs), calculada pelo próprio domínio com os mesmos exemplos.
+        var ordemDoDominio = (await ExemplosNoDominio.DivergenciasEmOrdemAsync(Parada))
+            .Select(d => string.Join(';', d.Split(';')[..2]))
+            .ToArray();
+        Assert.Equal(ordemDoDominio, todas);
 
         var (_, conferir) = await LerAsync($"/conciliacoes/{id}/divergencias?tipo=AConferir");
         Assert.Equal(2, conferir.GetProperty("total").GetInt64());

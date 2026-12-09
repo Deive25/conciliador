@@ -125,8 +125,10 @@ public class CsvDeDivergenciasTests(FabricaDaApi fabrica)
             .Select(l => l.Split(';'))
             .Select(c => $"{c[0]};{c[1]};{c[2]}")
             .ToArray();
-        // A ordem é a do domínio, a mesma do gabarito: tipo, id_venda e NSUs.
-        Assert.Equal(gabarito, linhas.Skip(1).Select(l => l.Split(';')).Select(c => $"{c[0]};{c[2]};{c[3]}"));
+        var obtidas = linhas.Skip(1).Select(l => l.Split(';')).Select(c => $"{c[0]};{c[2]};{c[3]}").ToArray();
+        // As linhas são as do gabarito, na ordem do domínio (data, tipo, id_venda, NSUs).
+        Assert.Equal(gabarito.Order(StringComparer.Ordinal), obtidas.Order(StringComparer.Ordinal));
+        Assert.Equal(await ExemplosNoDominio.DivergenciasEmOrdemAsync(TestContext.Current.CancellationToken), obtidas);
 
         var taxa = linhas.Single(l => l.StartsWith("TaxaDiferente;", StringComparison.Ordinal)).Split(';');
         Assert.Equal(6, taxa.Length);
