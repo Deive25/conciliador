@@ -16,7 +16,7 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
   - **O núcleo no domínio (parte 1):** o `Dominio` casa as vendas com as transações em duas passadas: primeiro pelo NSU e, para o que sobrar, pelo valor, pela bandeira, pela faixa e pelas parcelas, a até 24 h. Ele confere a taxa e o prazo do contrato, aponta as 9 divergências e monta o resumo. Os exemplos dão exatamente o gabarito, e a mesma entrada em qualquer ordem dá o mesmo resultado.
   - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato`, com o contrato de exemplo criado na subida, e `POST /conciliacoes`, que vira um trabalho na fila. A conciliação espera as importações enviadas antes dela, lê os dados num retrato consistente do banco e grava as divergências e o resumo. Os exemplos dão exatamente o gabarito de ponta a ponta, pela API.
 - **1.5 Relatório e página (em andamento, em duas partes):**
-  - **O relatório na API (parte 1, aguardando a revisão):** `GET /conciliacoes/{id}/divergencias` lista as divergências paginadas, com filtro por tipo e uma descrição em português de cada uma, e `GET /conciliacoes/{id}/divergencias.csv` as entrega num CSV que o Excel brasileiro abre com os acentos, por *streaming* e com proteção contra fórmulas. O `GET /importacoes/{id}` passou a descrever o corpo no OpenAPI.
+  - **O relatório na API (parte 1, revisada):** `GET /conciliacoes/{id}/divergencias` lista as divergências paginadas, com filtro por tipo e uma descrição em português de cada uma, e `GET /conciliacoes/{id}/divergencias.csv` as entrega num CSV que o Excel brasileiro abre com os acentos, por *streaming* e com proteção contra fórmulas. O `GET /importacoes/{id}` passou a descrever o corpo no OpenAPI.
   - **A página (parte 2):** ainda não existe.
 
 ## Como rodar

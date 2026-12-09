@@ -21,4 +21,4 @@ Depois da conciliação, quem usa precisa ler as divergências: numa tela, pági
 ## Consequências
 - Uma falha no meio do CSV corta o download e fica no log, porque o código 200 já saiu.
 - O deslocamento fica mais lento nas páginas muito fundas, o que não acontece com dezenas de milhares de linhas.
-- **Pior:** o Excel ainda pode mostrar o `'` no começo de um `id_venda` suspeito. É o preço da proteção.
+- **Pior:** o Excel mostra o `'` no começo de um `id_venda` suspeito (conferido: `'=1+1` aparece como texto). É o preço da proteção.
