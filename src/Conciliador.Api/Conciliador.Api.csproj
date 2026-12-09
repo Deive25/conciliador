@@ -8,4 +8,8 @@
     <ProjectReference Include="..\Conciliador.Dominio\Conciliador.Dominio.csproj" />
     <ProjectReference Include="..\Conciliador.Processamento\Conciliador.Processamento.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Os exemplos ficam só em exemplos/, na raiz: o build e a publicação os copiam, e a API os serve em /exemplos/. -->
+    <None Include="..\..\exemplos\vendas.csv;..\..\exemplos\recebiveis.csv" Link="exemplos\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

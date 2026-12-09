@@ -13,6 +13,7 @@ RUN dotnet restore src/Conciliador.Api/Conciliador.Api.csproj \
  && dotnet restore src/Conciliador.Worker/Conciliador.Worker.csproj
 
 COPY src/ src/
+COPY exemplos/ exemplos/
 RUN dotnet publish src/Conciliador.Api/Conciliador.Api.csproj -c Release --no-restore -o /publicado/api \
  && dotnet publish src/Conciliador.Worker/Conciliador.Worker.csproj -c Release --no-restore -o /publicado/worker
 
