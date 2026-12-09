@@ -32,6 +32,7 @@ public static class RotasDeConciliacoes
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         grupo.MapDivergencias();
+        grupo.MapCsvDeDivergencias();
 
         return rotas;
     }
