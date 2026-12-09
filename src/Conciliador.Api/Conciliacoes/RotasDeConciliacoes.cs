@@ -23,12 +23,15 @@ public static class RotasDeConciliacoes
             .ProducesValidationProblem();
 
         grupo.MapGet("/", Listar)
-            .WithSummary("As 50 conciliações mais recentes, da mais nova para a mais antiga.");
+            .WithSummary("As 50 conciliações mais recentes, da mais nova para a mais antiga.")
+            .Produces<ConciliacaoResposta[]>();
 
         grupo.MapGet("/{id:long}", Consultar)
             .WithSummary("Uma conciliação, com a situação e, quando concluída, o resumo.")
             .Produces<ConciliacaoResposta>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        grupo.MapDivergencias();
 
         return rotas;
     }
