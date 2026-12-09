@@ -15,7 +15,9 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 - **1.4 Contrato e casamento (concluído em duas partes; a parte 1 no PR #5, com o CI verde):**
   - **O núcleo no domínio (parte 1):** o `Dominio` casa as vendas com as transações em duas passadas: primeiro pelo NSU e, para o que sobrar, pelo valor, pela bandeira, pela faixa e pelas parcelas, a até 24 h. Ele confere a taxa e o prazo do contrato, aponta as 9 divergências e monta o resumo. Os exemplos dão exatamente o gabarito, e a mesma entrada em qualquer ordem dá o mesmo resultado.
   - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato`, com o contrato de exemplo criado na subida, e `POST /conciliacoes`, que vira um trabalho na fila. A conciliação espera as importações enviadas antes dela, lê os dados num retrato consistente do banco e grava as divergências e o resumo. Os exemplos dão exatamente o gabarito de ponta a ponta, pela API.
-- Ainda não existem: a lista paginada das divergências, o CSV e a página (1.5).
+- **1.5 Relatório e página (em andamento, em duas partes):**
+  - **O relatório na API (parte 1, revisada):** `GET /conciliacoes/{id}/divergencias` lista as divergências paginadas, com filtro por tipo e uma descrição em português de cada uma, e `GET /conciliacoes/{id}/divergencias.csv` as entrega num CSV que o Excel brasileiro abre com os acentos, por *streaming* e com proteção contra fórmulas. O `GET /importacoes/{id}` passou a descrever o corpo no OpenAPI.
+  - **A página (parte 2):** ainda não existe.
 
 ## Como rodar
 Precisa do Docker.
@@ -48,7 +50,13 @@ docker compose up --build
   curl -i -X POST http://localhost:5090/conciliacoes -H "Content-Type: application/json" \
     -d '{"de":"2026-11-01","ate":"2026-11-30"}'
   ```
-  Responde 202 com `Location: /conciliacoes/{id}`. A conciliação espera as importações enviadas antes dela. Quando ela termina, `curl http://localhost:5090/conciliacoes/1` mostra a situação `concluido` e o resumo: com os exemplos, 17 vendas no cartão, 18 transações, 13 pares (10 pelo NSU e 3 pelos atributos) e as 10 divergências do `exemplos/gabarito.csv`, contadas por tipo. `curl http://localhost:5090/conciliacoes` lista as 50 mais recentes. As divergências, uma a uma, ficam na tabela `divergencias` (a lista pela API e o CSV vêm no 1.5).
+  Responde 202 com `Location: /conciliacoes/{id}`. A conciliação espera as importações enviadas antes dela. Quando ela termina, `curl http://localhost:5090/conciliacoes/1` mostra a situação `concluido` e o resumo: com os exemplos, 17 vendas no cartão, 18 transações, 13 pares (10 pelo NSU e 3 pelos atributos) e as 10 divergências do `exemplos/gabarito.csv`, contadas por tipo. `curl http://localhost:5090/conciliacoes` lista as 50 mais recentes. As divergências, uma a uma, vêm pela lista paginada e pelo CSV (próximo item).
+- As divergências de uma conciliação, na ordem do relatório, e o CSV para o Excel:
+  ```bash
+  curl "http://localhost:5090/conciliacoes/1/divergencias?tipo=TaxaDiferente&pagina=1&tamanho=50"
+  curl -OJ "http://localhost:5090/conciliacoes/1/divergencias.csv"
+  ```
+  A lista responde `{ pagina, tamanho, total, totalDePaginas, itens }`, e cada item traz tipo, data, `idVenda`, `nsus`, `valor`, uma `descricao` em português e o `detalhe` estruturado. O `tipo` aceita só a grafia da spec (`TaxaDiferente`), a `pagina` começa em 1 e o `tamanho` vai de 1 a 200 (padrão 50). Um parâmetro inválido responde 400 no campo certo, e uma conciliação inexistente, 404. O CSV tem as colunas `tipo;data;id_venda;nsus;valor;descricao`, em UTF-8 com BOM, com o valor `1250,00` e a data `03/12/2026`, e também aceita o `tipo`. Uma conciliação que não terminou tem a lista vazia (e o CSV só com o cabeçalho).
 - Configurações com padrão (no Compose, como variáveis de ambiente com `__`): `Importacao__TamanhoMaximoEmBytes` (200 MiB), `Importacao__TempoLimiteDoComando` (10 min por comando da importação) e `Processamento__IntervaloDeEspera` (2 s entre as consultas à fila vazia).
 - Sem o `.env` (ou sem a senha), o Compose para com "Defina POSTGRES_PASSWORD no .env".
 - Para apagar tudo, inclusive os dados: `docker compose down -v`.
@@ -70,7 +78,7 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. A conciliação é outro trabalho da mesma fila: ela só é pega quando as importações anteriores terminaram, lê o período num retrato do banco, chama o casamento do `Dominio` e grava o resultado. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (importações, contrato e conciliações), o Worker que consome a fila, o banco e, no `Dominio`, a leitura dos dois arquivos, o contrato e o casamento.** O relatório das divergências e a página vêm no 1.5.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. A conciliação é outro trabalho da mesma fila: ela só é pega quando as importações anteriores terminaram, lê o período num retrato do banco, chama o casamento do `Dominio` e grava o resultado. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (importações, contrato, conciliações e o relatório das divergências), o Worker que consome a fila, o banco e, no `Dominio`, a leitura dos dois arquivos, o contrato e o casamento.** A página vem no 1.5.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência: o vencimento da parcela, a leitura dos dois arquivos, o contrato (`Contratos/`) e o casamento com as divergências e o resumo (`Conciliacoes/`).
@@ -86,6 +94,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - [0005. Fila no PostgreSQL e importação com `COPY`](docs/decisoes/0005-fila-no-postgresql.md)
 - [0006. Casamento em duas passadas no domínio](docs/decisoes/0006-casamento-em-duas-passadas.md)
 - [0007. Conciliação na fila, com retrato e o esperado gravado](docs/decisoes/0007-conciliacao-na-fila.md)
+- [0008. Relatório de divergências: lista paginada e CSV por streaming](docs/decisoes/0008-relatorio-de-divergencias.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -119,9 +128,11 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **E se o contrato mudar depois de uma conciliação?** Cada divergência grava a taxa e o vencimento esperados da hora, em `jsonb`. Um teste troca o contrato depois e confere que o que foi gravado não mudou: o resultado antigo continua explicável.
 - **O que acontece com dois `PUT /contrato` ao mesmo tempo?** Sem cuidado, a união dos dois: com `READ COMMITTED`, o `DELETE` de um não vê as linhas que o outro acabou de inserir. A transação do `PUT` começa com `LOCK TABLE … SHARE ROW EXCLUSIVE`, que faz o segundo esperar o primeiro e não bloqueia as leituras. O teste dispara 8 `PUT` em paralelo, em 4 rodadas, e falha sem a trava.
 - **Por que os erros do `PUT /contrato` são montados à mão?** Com o *binding* do framework, um campo faltando ou um JSON quebrado daria um 400 genérico em inglês. O corpo chega com tudo opcional, o que falta vira um erro no próprio campo (`condicoes[2].taxa`), e as regras do contrato vêm do `Dominio`, que devolve todos os erros de uma vez.
+- **Por que o CSV não usa o CsvHelper?** O formato do Excel brasileiro (UTF-8 com BOM, `;`, vírgula decimal, sem linha `sep=`) cabe em cerca de 20 linhas testadas. E a proteção contra fórmulas do CsvHelper trataria o valor negativo (`-1,50`) como suspeito e o estragaria: a nossa só protege as colunas de texto (`id_venda` e `descricao`), com um `'` na frente (ADR 0008).
+- **Como o CSV de dezenas de milhares de linhas não enche a memória?** A rota confere o tipo e a conciliação antes do primeiro byte, depois lê as divergências uma a uma (`AsAsyncEnumerable`, sem `ToList`) e escreve direto no corpo da resposta. Uma falha no meio corta o download, porque o 200 já saiu, e o teste confere as 50.001 linhas de uma conciliação com 50 mil divergências.
 
 ## Próximos passos
-- O relatório e a página (1.5): as divergências paginadas, o CSV por *streaming* e a página única, conforme a §9 da spec.
+- A página (1.5, parte 2): a página única, servida pela própria API, conforme a §9 da spec.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.

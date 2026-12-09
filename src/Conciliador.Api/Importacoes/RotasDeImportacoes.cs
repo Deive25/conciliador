@@ -59,10 +59,12 @@ public static class RotasDeImportacoes
             });
 
         grupo.MapGet("/", Listar)
-            .WithSummary("As 50 importações mais recentes, da mais nova para a mais antiga.");
+            .WithSummary("As 50 importações mais recentes, da mais nova para a mais antiga.")
+            .Produces<ImportacaoResposta[]>();
 
         grupo.MapGet("/{id:long}", Consultar)
             .WithSummary("Uma importação, com a situação, as contagens e os erros.")
+            .Produces<ImportacaoResposta>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return rotas;
