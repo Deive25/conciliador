@@ -15,9 +15,9 @@ Projeto em construção, por incrementos (a lista está na §9 da spec).
 - **1.4 Contrato e casamento (concluído em duas partes; a parte 1 no PR #5, com o CI verde):**
   - **O núcleo no domínio (parte 1):** o `Dominio` casa as vendas com as transações em duas passadas: primeiro pelo NSU e, para o que sobrar, pelo valor, pela bandeira, pela faixa e pelas parcelas, a até 24 h. Ele confere a taxa e o prazo do contrato, aponta as 9 divergências e monta o resumo. Os exemplos dão exatamente o gabarito, e a mesma entrada em qualquer ordem dá o mesmo resultado.
   - **Contrato e conciliação na API (parte 2):** `GET/PUT /contrato`, com o contrato de exemplo criado na subida, e `POST /conciliacoes`, que vira um trabalho na fila. A conciliação espera as importações enviadas antes dela, lê os dados num retrato consistente do banco e grava as divergências e o resumo. Os exemplos dão exatamente o gabarito de ponta a ponta, pela API.
-- **1.5 Relatório e página (em andamento, em duas partes):**
-  - **O relatório na API (parte 1, revisada):** `GET /conciliacoes/{id}/divergencias` lista as divergências paginadas, com filtro por tipo e uma descrição em português de cada uma, e `GET /conciliacoes/{id}/divergencias.csv` as entrega num CSV que o Excel brasileiro abre com os acentos, por *streaming* e com proteção contra fórmulas. O `GET /importacoes/{id}` passou a descrever o corpo no OpenAPI.
-  - **A página (parte 2):** ainda não existe.
+- **1.5 Relatório e página (em duas partes; a parte 1 no PR #7, com o CI verde):**
+  - **O relatório na API (parte 1):** `GET /conciliacoes/{id}/divergencias` lista as divergências paginadas, com filtro por tipo e uma descrição em português de cada uma, e `GET /conciliacoes/{id}/divergencias.csv` as entrega num CSV que o Excel brasileiro abre com os acentos, por *streaming* e com proteção contra fórmulas. O `GET /importacoes/{id}` passou a descrever o corpo no OpenAPI.
+  - **A página (parte 2):** em `/`, a própria API serve uma página única, sem framework e sem *build*. Ela envia os arquivos (ou os exemplos, com um botão), acompanha as importações, pede a conciliação de um período e mostra o resultado: o resumo, as divergências com filtro e paginação e o CSV. Conferida no navegador, no desktop e a 375 px.
 
 ## Como rodar
 Precisa do Docker.
@@ -28,6 +28,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
+- **A página:** <http://localhost:5090/>. O caminho mais curto: "Enviar os exemplos", esperar as duas importações ficarem "Concluído" e "Conciliar" (o período já vem com novembro de 2026, o dos exemplos). O resultado mostra as 10 divergências do gabarito, e "Baixar CSV" acompanha o filtro.
 - Saúde da API: <http://localhost:5090/saude> (200 `Healthy`; 503 `Unhealthy` se o banco cair).
 - Documentação interativa: <http://localhost:5090/scalar> (o OpenAPI está em `/openapi/v1.json`).
 - O Worker avisa no log que está pronto: `docker compose logs worker` mostra "Processador pronto.".
@@ -65,7 +66,7 @@ docker compose up --build
 ```bash
 dotnet test
 ```
-Os testes de integração sobem um PostgreSQL 17 num container (Testcontainers), então o Docker precisa estar aberto. Os testes de unidade (`tests/Conciliador.Testes.Unidade`) não usam Docker.
+Os testes de integração sobem um PostgreSQL 17 num container (Testcontainers), então o Docker precisa estar aberto. Os testes de unidade (`tests/Conciliador.Testes.Unidade`) não usam Docker. A página não tem teste de JS: os testes de integração conferem que ela e os exemplos saem com a CSP e o tipo certos e que o HTML e o JS não usam `innerHTML` nem estilo ou evento em linha, e o resto é conferido no navegador.
 
 ## Arquitetura
 ```mermaid
@@ -78,7 +79,7 @@ flowchart LR
     worker -->|lê por streaming| pasta
     api -->|resumo, divergências, CSV| pessoa[Quem confere]
 ```
-A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. A conciliação é outro trabalho da mesma fila: ela só é pega quando as importações anteriores terminaram, lê o período num retrato do banco, chama o casamento do `Dominio` e grava o resultado. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (importações, contrato, conciliações e o relatório das divergências), o Worker que consome a fila, o banco e, no `Dominio`, a leitura dos dois arquivos, o contrato e o casamento.** A página vem no 1.5.
+A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho numa tabela do PostgreSQL, que faz o papel de fila. O Worker pega os trabalhos com `FOR UPDATE SKIP LOCKED`, lê o arquivo por *streaming* e grava tudo numa transação só. A conciliação é outro trabalho da mesma fila: ela só é pega quando as importações anteriores terminaram, lê o período num retrato do banco, chama o casamento do `Dominio` e grava o resultado. No deploy gratuito, o mesmo processador roda dentro da API (`Processamento:NaApi=true`). **Hoje existem a API (importações, contrato, conciliações, o relatório das divergências e a página em `/`), o Worker que consome a fila, o banco e, no `Dominio`, a leitura dos dois arquivos, o contrato e o casamento.** A página é feita de arquivos estáticos que a API serve e só conversa com as rotas públicas dela.
 
 ## Estrutura
 - `src/Conciliador.Dominio`: regras puras, só com o CsvHelper como dependência: o vencimento da parcela, a leitura dos dois arquivos, o contrato (`Contratos/`) e o casamento com as divergências e o resumo (`Conciliacoes/`).
@@ -95,6 +96,7 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - [0006. Casamento em duas passadas no domínio](docs/decisoes/0006-casamento-em-duas-passadas.md)
 - [0007. Conciliação na fila, com retrato e o esperado gravado](docs/decisoes/0007-conciliacao-na-fila.md)
 - [0008. Relatório de divergências: lista paginada e CSV por streaming](docs/decisoes/0008-relatorio-de-divergencias.md)
+- [0009. A página: arquivos estáticos, sem framework, com CSP e `textContent`](docs/decisoes/0009-pagina-estatica.md)
 
 ## Roteiro de entrevista
 - **Por que um projeto `Processamento` separado da API?** Porque o mesmo código roda em dois lugares: no Worker, no Compose, e dentro da API, no deploy gratuito, onde um *Background Worker* seria pago. A chave `Processamento:NaApi` escolhe; ela vem desligada, para a API nunca processar por acidente.
@@ -130,9 +132,14 @@ A API recebe os arquivos, grava cada um na pasta de entrada e cria o trabalho nu
 - **Por que os erros do `PUT /contrato` são montados à mão?** Com o *binding* do framework, um campo faltando ou um JSON quebrado daria um 400 genérico em inglês. O corpo chega com tudo opcional, o que falta vira um erro no próprio campo (`condicoes[2].taxa`), e as regras do contrato vêm do `Dominio`, que devolve todos os erros de uma vez.
 - **Por que o CSV não usa o CsvHelper?** O formato do Excel brasileiro (UTF-8 com BOM, `;`, vírgula decimal, sem linha `sep=`) cabe em cerca de 20 linhas testadas. E a proteção contra fórmulas do CsvHelper trataria o valor negativo (`-1,50`) como suspeito e o estragaria: a nossa só protege as colunas de texto (`id_venda` e `descricao`), com um `'` na frente (ADR 0008).
 - **Como o CSV de dezenas de milhares de linhas não enche a memória?** A rota confere o tipo e a conciliação antes do primeiro byte, depois lê as divergências uma a uma (`AsAsyncEnumerable`, sem `ToList`) e escreve direto no corpo da resposta. Uma falha no meio corta o download, porque o 200 já saiu, e o teste confere as 50.001 linhas de uma conciliação com 50 mil divergências.
+- **Por que a página não usa React, Angular ou Blazor?** Ela só busca e mostra: as regras estão na API, que tem testes. Três arquivos estáticos servidos pela própria API não pedem npm, *build* nem outra imagem, e qualquer pessoa lê o código sem conhecer um framework (ADR 0009).
+- **Como a página se protege de XSS, se o nome do arquivo e o `id_venda` vêm de fora?** Em duas camadas. O JS nunca monta HTML com dados: tudo entra por `textContent`, então `<img src=x onerror=alert(1)>.csv` aparece como texto (conferido no navegador, com o `alert` vigiado). E a CSP `default-src 'self'` impede script em linha e de outro domínio. Ela vale só para os arquivos da página, porque o Scalar usa script em linha.
+- **A página fica consultando a API o tempo todo?** Não. Ela consulta a cada 2 s só enquanto há importação ou conciliação pendente, com um `setTimeout` encadeado, e para quando tudo termina (conferido na aba de rede). Um envio ou pedido novo a religa, e uma resposta atrasada de uma consulta antiga é descartada.
+- **Por que as datas não passam por `new Date`?** `new Date("2026-11-03")` é meia-noite em UTC, que no Brasil ainda é dia 2: a tabela mostraria o dia anterior. A data `aaaa-mm-dd` vira `dd/mm/aaaa` pela própria string.
 
 ## Próximos passos
-- A página (1.5, parte 2): a página única, servida pela própria API, conforme a §9 da spec.
+- Desempenho (1.6): um gerador de arquivos com gabarito, a medição reproduzível com 100 mil vendas e 150 mil parcelas e a otimização do gargalo medido.
+- Deploy gratuito (1.7): a página pública, já com uma conciliação de exemplo.
 
 ## Como foi feito
 Desenvolvido com apoio de ferramentas de IA, com as decisões e a revisão feitas por mim.

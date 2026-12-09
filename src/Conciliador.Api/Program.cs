@@ -5,7 +5,9 @@ using Conciliador.Api.Importacoes;
 using Conciliador.Processamento;
 using Conciliador.Processamento.Contratos;
 using Conciliador.Processamento.Dados;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -38,6 +40,25 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+
+// A página (wwwroot) e os exemplos para baixar. A CSP vai só nestes arquivos: o Scalar usa script em linha e as rotas de dados são JSON.
+void CabecalhosDaPagina(StaticFileResponseContext contexto) =>
+    contexto.Context.Response.Headers.ContentSecurityPolicy = "default-src 'self'";
+
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = CabecalhosDaPagina });
+
+// Os exemplos vêm do build (um item no .csproj copia exemplos/*.csv para a saída). Sem a pasta, a API sobe do mesmo jeito.
+var pastaDosExemplos = Path.Combine(AppContext.BaseDirectory, "exemplos");
+if (Directory.Exists(pastaDosExemplos))
+{
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(pastaDosExemplos),
+        RequestPath = "/exemplos",
+        OnPrepareResponse = CabecalhosDaPagina,
+    });
+}
 
 app.MapOpenApi();
 app.MapScalarApiReference();

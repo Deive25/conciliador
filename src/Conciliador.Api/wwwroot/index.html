@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Conciliador de pagamentos</title>
+  <link rel="stylesheet" href="/estilo.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topo">
+    <h1>Conciliador de pagamentos</h1>
+    <p>Envie as vendas da loja e o extrato da adquirente, peça a conciliação de um período e veja as divergências.</p>
+  </header>
+
+  <p id="mensagem" class="aviso" role="status" aria-live="polite" aria-atomic="true"></p>
+
+  <main>
+    <section aria-labelledby="titulo-envio">
+      <h2 id="titulo-envio">1. Enviar arquivos</h2>
+      <form id="form-envio" class="campos">
+        <div class="campo">
+          <label for="arquivo-vendas">Vendas da loja (CSV)</label>
+          <input id="arquivo-vendas" type="file" accept=".csv,text/csv">
+        </div>
+        <div class="campo">
+          <label for="arquivo-recebiveis">Extrato da adquirente (CSV)</label>
+          <input id="arquivo-recebiveis" type="file" accept=".csv,text/csv">
+        </div>
+        <div class="acoes">
+          <button type="submit" id="botao-enviar">Enviar</button>
+          <button type="button" id="botao-exemplos" class="secundario">Enviar os exemplos</button>
+        </div>
+      </form>
+      <p class="nota">
+        Sem arquivos à mão? Baixe os exemplos:
+        <a href="/exemplos/vendas.csv" download>vendas.csv</a> e
+        <a href="/exemplos/recebiveis.csv" download>recebiveis.csv</a>.
+      </p>
+      <ul id="desfecho-envio" class="lista-simples"></ul>
+    </section>
+
+    <section aria-labelledby="titulo-importacoes">
+      <h2 id="titulo-importacoes">2. Importações</h2>
+      <div class="rolagem">
+        <table>
+          <caption class="so-leitor">As 50 importações mais recentes</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="num">Nº</th>
+              <th scope="col">Tipo</th>
+              <th scope="col">Arquivo</th>
+              <th scope="col">Situação</th>
+              <th scope="col" class="num">Lidas</th>
+              <th scope="col" class="num">Novas</th>
+              <th scope="col" class="num">Atualizadas</th>
+              <th scope="col" class="num">Sem mudança</th>
+            </tr>
+          </thead>
+          <tbody id="corpo-importacoes"></tbody>
+        </table>
+      </div>
+      <p id="vazio-importacoes" class="nota">Nenhuma importação ainda.</p>
+      <div id="erros-importacoes"></div>
+    </section>
+
+    <section aria-labelledby="titulo-conciliacao">
+      <h2 id="titulo-conciliacao">3. Conciliar um período</h2>
+      <form id="form-conciliacao" class="campos">
+        <div class="campo">
+          <label for="campo-de">De</label>
+          <input id="campo-de" type="date" value="2026-11-01">
+        </div>
+        <div class="campo">
+          <label for="campo-ate">Até</label>
+          <input id="campo-ate" type="date" value="2026-11-30">
+        </div>
+        <div class="acoes">
+          <button type="submit" id="botao-conciliar">Conciliar</button>
+        </div>
+      </form>
+      <p id="erro-conciliacao" class="erro" role="alert"></p>
+      <div class="rolagem">
+        <table>
+          <caption>Conciliações recentes</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="num">Nº</th>
+              <th scope="col">Período</th>
+              <th scope="col">Situação</th>
+              <th scope="col"><span class="so-leitor">Ação</span></th>
+            </tr>
+          </thead>
+          <tbody id="corpo-conciliacoes"></tbody>
+        </table>
+      </div>
+      <p id="vazio-conciliacoes" class="nota">Nenhuma conciliação ainda.</p>
+    </section>
+
+    <section aria-labelledby="titulo-resultado">
+      <h2 id="titulo-resultado">4. Resultado</h2>
+      <p id="estado-resultado" class="nota" aria-live="polite">Peça uma conciliação ou escolha uma na lista.</p>
+      <div id="resultado" hidden>
+        <div id="cartoes" class="cartoes"></div>
+
+        <div class="campos filtro">
+          <div class="campo">
+            <label for="filtro-tipo">Tipo de divergência</label>
+            <select id="filtro-tipo"></select>
+          </div>
+          <div class="acoes">
+            <a id="baixar-csv" class="botao secundario" href="#" download>Baixar CSV</a>
+          </div>
+        </div>
+
+        <div class="rolagem">
+          <table>
+            <caption id="legenda-divergencias">Divergências</caption>
+            <thead>
+              <tr>
+                <th scope="col">Data</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Venda</th>
+                <th scope="col">NSUs</th>
+                <th scope="col" class="num">Valor</th>
+                <th scope="col">Descrição</th>
+              </tr>
+            </thead>
+            <tbody id="corpo-divergencias"></tbody>
+          </table>
+        </div>
+        <p id="vazio-divergencias" class="nota" hidden>Nenhuma divergência neste filtro.</p>
+
+        <nav class="paginacao" aria-label="Paginação das divergências">
+          <button type="button" id="botao-anterior" class="secundario">Anterior</button>
+          <span id="texto-pagina"></span>
+          <button type="button" id="botao-proxima" class="secundario">Próxima</button>
+        </nav>
+      </div>
+    </section>
+
+    <section aria-labelledby="titulo-contrato">
+      <h2 id="titulo-contrato">Contrato com a adquirente</h2>
+      <div class="rolagem">
+        <table>
+          <caption class="so-leitor">Taxas e prazos contratados</caption>
+          <thead>
+            <tr>
+              <th scope="col">Bandeira</th>
+              <th scope="col">Faixa</th>
+              <th scope="col" class="num">Taxa</th>
+              <th scope="col" class="num">Prazo (dias)</th>
+            </tr>
+          </thead>
+          <tbody id="corpo-contrato"></tbody>
+        </table>
+      </div>
+      <p class="nota">Só para leitura. <a href="/scalar">Editar no Scalar</a></p>
+    </section>
+  </main>
+</body>
+</html>
