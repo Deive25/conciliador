@@ -115,9 +115,13 @@ summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .cartoes { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); margin-bottom: var(--espaco); }
 .cartao { margin: 0; padding: 0.75rem; border: 1px solid var(--borda); border-radius: 0.375rem; background: var(--fundo); }
 .cartao h3 { margin: 0 0 0.5rem; font-size: 0.9375rem; color: var(--suave); }
-.cartao dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 0.125rem 0.75rem; }
+.cartao dl { margin: 0; display: grid; gap: 0.125rem 2rem; }
+.cartao dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+/* O cartão das divergências ocupa a linha toda e reparte os tipos em colunas, sem quebrar os rótulos. */
+.cartao.largo { grid-column: 1 / -1; }
+.cartao.largo dl { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
 .cartao dt { color: var(--suave); }
-.cartao dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cartao dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .filtro { margin-top: var(--espaco); }
 .paginacao { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: var(--espaco); }

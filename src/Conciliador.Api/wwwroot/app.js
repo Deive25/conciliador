@@ -58,6 +58,11 @@ function formatarData(texto) {
   return `${dia}/${mes}/${ano}`;
 }
 
+/** "1 divergência", "2 divergências". */
+function contar(quantidade, singular, plural) {
+  return `${inteiro.format(quantidade)} ${quantidade === 1 ? singular : plural}`;
+}
+
 function rotuloDoTipo(tipo) {
   return TIPOS_DE_DIVERGENCIA[tipo] ?? tipo;
 }
@@ -92,18 +97,20 @@ let importacoes = [];
 let conciliacoes = [];
 let conciliacaoEscolhida = null;
 let temporizador = null;
+let rodadaDasListas = 0;
 const importacoesAbertas = new Set();
-const estado = { chaveDoResultado: '', tipo: '', pagina: 1, pedido: 0 };
+const estado = { chaveDoResultado: '', tipo: '', pagina: 1, totalDePaginas: 1, pedido: 0 };
 
 const haTrabalhoPendente = () =>
   importacoes.some((i) => i.situacao === 'pendente') || conciliacoes.some((c) => c.situacao === 'pendente');
 
 // ---------- Consulta a cada 2 s, só enquanto houver trabalho pendente ----------
 
-function agendar() {
+/** Agenda a próxima consulta se houver trabalho pendente (ou, depois de uma falha de rede, para tentar de novo). */
+function agendar(tentarDeNovo = false) {
   clearTimeout(temporizador);
   temporizador = null;
-  if (!haTrabalhoPendente()) return;
+  if (!tentarDeNovo && !haTrabalhoPendente()) return;
   temporizador = setTimeout(async () => {
     temporizador = null;
     await atualizarListas();
@@ -111,8 +118,10 @@ function agendar() {
 }
 
 async function atualizarListas() {
+  const rodada = ++rodadaDasListas;
   try {
     const [lidasImportacoes, lidasConciliacoes] = await Promise.all([chamar('/importacoes'), chamar('/conciliacoes')]);
+    if (rodada !== rodadaDasListas) return; // uma consulta mais nova já está a caminho e vai agendar a próxima
     if (lidasImportacoes.ok) {
       const mudou = JSON.stringify(lidasImportacoes.dados) !== JSON.stringify(importacoes);
       importacoes = lidasImportacoes.dados;
@@ -125,7 +134,10 @@ async function atualizarListas() {
       mostrarResultado();
     }
   } catch (erro) {
+    if (rodada !== rodadaDasListas) return;
     mostrarMensagem(erro.message, true);
+    agendar(true);
+    return;
   }
   agendar();
 }
@@ -149,14 +161,20 @@ async function enviarArquivo(tipo, arquivo, nome) {
   }
 }
 
+function enviando(sim) {
+  for (const botao of [$('botao-enviar'), $('botao-exemplos')]) botao.disabled = sim;
+}
+
 async function enviar(arquivos) {
-  const botoes = [$('botao-enviar'), $('botao-exemplos')];
-  botoes.forEach((b) => (b.disabled = true));
+  enviando(true);
   mostrarMensagem('Enviando…');
-  const lista = $('desfecho-envio');
-  substituir(lista, ...(await Promise.all(arquivos.map((a) => enviarArquivo(a.tipo, a.arquivo, a.nome)))));
-  botoes.forEach((b) => (b.disabled = false));
-  mostrarMensagem('Envio concluído.');
+  const desfechos = await Promise.all(arquivos.map((a) => enviarArquivo(a.tipo, a.arquivo, a.nome)));
+  substituir($('desfecho-envio'), ...desfechos);
+  enviando(false);
+  const falhas = desfechos.filter((d) => d.classList.contains('com-erro')).length;
+  if (falhas === 0) mostrarMensagem('Envio concluído.');
+  else if (falhas === desfechos.length) mostrarMensagem('Nenhum arquivo foi aceito: veja o motivo abaixo.', true);
+  else mostrarMensagem('Um dos arquivos não foi aceito: veja o motivo abaixo.', true);
   await atualizarListas();
 }
 
@@ -176,6 +194,7 @@ function aoEnviar(evento) {
 }
 
 async function aoEnviarExemplos() {
+  enviando(true);
   try {
     const exemplos = await Promise.all(
       [
@@ -189,6 +208,7 @@ async function aoEnviarExemplos() {
     );
     await enviar(exemplos);
   } catch (erro) {
+    enviando(false);
     mostrarMensagem(erro instanceof TypeError ? ERRO_DE_REDE : erro.message, true);
   }
 }
@@ -219,7 +239,7 @@ function errosDeLeitura(i) {
     if (detalhes.open) importacoesAbertas.add(i.id);
     else importacoesAbertas.delete(i.id);
   });
-  const resumo = criar('summary', { texto: `Importação nº ${i.id} (${i.nomeOriginal ?? 'sem nome'}): ${inteiro.format(i.totalErros)} erro(s) de leitura` });
+  const resumo = criar('summary', { texto: `Importação nº ${i.id} (${i.nomeOriginal ?? 'sem nome'}): ${contar(i.totalErros, 'erro', 'erros')} de leitura` });
   const linhas = i.erros.map((e) => criar('tr', {}, celula(e.linha, 'num'), celula(e.coluna ?? '—'), celula(e.mensagem, 'quebra')));
   const tabela = criar(
     'table',
@@ -234,7 +254,7 @@ function errosDeLeitura(i) {
   );
   detalhes.append(resumo, criar('div', { classe: 'rolagem' }, tabela));
   const faltam = i.totalErros - i.erros.length;
-  if (faltam > 0) detalhes.append(criar('p', { classe: 'nota', texto: `mais ${inteiro.format(faltam)} erros` }));
+  if (faltam > 0) detalhes.append(criar('p', { classe: 'nota', texto: `e mais ${contar(faltam, 'erro', 'erros')}.` }));
   return detalhes;
 }
 
@@ -289,10 +309,10 @@ function escolher(id) {
 
 // ---------- Resultado ----------
 
-function cartao(titulo, linhas) {
+function cartao(titulo, linhas, classe = 'cartao') {
   const lista = criar('dl');
-  for (const [nome, valor] of linhas) lista.append(criar('dt', { texto: nome }), criar('dd', { texto: valor }));
-  return criar('div', { classe: 'cartao' }, criar('h3', { texto: titulo }), lista);
+  for (const [nome, valor] of linhas) lista.append(criar('div', {}, criar('dt', { texto: nome }), criar('dd', { texto: valor })));
+  return criar('div', { classe }, criar('h3', { texto: titulo }), lista);
 }
 
 function mostrarCartoes(resumo) {
@@ -308,7 +328,7 @@ function mostrarCartoes(resumo) {
     ]),
     cartao('Pares formados', [['Pelo NSU', inteiro.format(resumo.paresPeloNsu)], ['Pelos atributos', inteiro.format(resumo.paresPelosAtributos)]]),
     cartao('Sem condição no contrato', [['Transações', inteiro.format(resumo.transacoesSemCondicao)]]),
-    cartao('Divergências por tipo', porTipo),
+    cartao('Divergências por tipo', porTipo, 'cartao largo'),
   );
 }
 
@@ -350,6 +370,7 @@ function mostrarResultado() {
   mostrarCartoes(conciliacao.resumo);
   estado.tipo = '';
   estado.pagina = 1;
+  estado.totalDePaginas = 1;
   $('filtro-tipo').value = '';
   carregarDivergencias();
 }
@@ -370,7 +391,7 @@ async function carregarDivergencias() {
     }
     mostrarDivergencias(dados);
   } catch (erro) {
-    mostrarMensagem(erro.message, true);
+    if (pedido === estado.pedido) mostrarMensagem(erro.message, true);
   }
 }
 
@@ -393,7 +414,8 @@ function mostrarDivergencias(pagina) {
   $('texto-pagina').textContent =
     pagina.total === 0
       ? '0 divergências'
-      : `Página ${inteiro.format(pagina.pagina)} de ${inteiro.format(pagina.totalDePaginas)} · ${inteiro.format(pagina.total)} divergências`;
+      : `Página ${inteiro.format(pagina.pagina)} de ${inteiro.format(pagina.totalDePaginas)} · ${contar(pagina.total, 'divergência', 'divergências')}`;
+  estado.totalDePaginas = Math.max(1, pagina.totalDePaginas);
   $('botao-anterior').disabled = pagina.pagina <= 1;
   $('botao-proxima').disabled = pagina.pagina >= pagina.totalDePaginas;
 }
@@ -401,11 +423,15 @@ function mostrarDivergencias(pagina) {
 function aoMudarFiltro() {
   estado.tipo = $('filtro-tipo').value;
   estado.pagina = 1;
+  estado.totalDePaginas = 1;
   carregarDivergencias();
 }
 
+/** Cliques rápidos não passam da primeira nem da última página conhecida. */
 function irParaPagina(delta) {
-  estado.pagina = Math.max(1, estado.pagina + delta);
+  const nova = Math.min(Math.max(1, estado.pagina + delta), estado.totalDePaginas);
+  if (nova === estado.pagina) return;
+  estado.pagina = nova;
   carregarDivergencias();
 }
 
