@@ -88,6 +88,15 @@ O gabarito confere nas três repetições (3.772 divergências). O tempo por eta
 
 **O que foi otimizado e por quê.** O `EXPLAIN (ANALYZE, BUFFERS)` da gravação mostrou duas metades de 30 s: o gatilho da chave estrangeira, chamado uma vez por linha, e a sonda no índice do `INSERT … ON CONFLICT`. `ANALYZE`, `work_mem` e tirar o `RETURNING` ganhavam menos de 5 s juntos. A gravação passou a pegar uma trava consultiva por tipo e usar `UPDATE` mais `INSERT … WHERE NOT EXISTS`. A chave estrangeira ficou, e o preço é que duas importações do mesmo tipo gravam em fila (ADR 0010).
 
+**Conferido também no Compose, com o Worker de verdade** (na revisão independente):
+- a importação de 1 M levou 50,5 s pelo log do Worker, com pico de 83 MiB no `docker stats`;
+- o CSV da conciliação baixado da API bate com o gabarito;
+- com 200 mil divergências a mais (com `detalhe` em `jsonb`), quatro downloads simultâneos de até 80 MB deixaram a API entre 112 e 156 MiB: a memória não acompanha o tamanho do arquivo.
+
+**Dois números sem meta, para saber:**
+- reimportar o mesmo arquivo de 1 M leva cerca de 69 s, porque o `UPDATE` regrava as linhas para a importação mais nova ficar dona delas;
+- a conciliação chega a cerca de 330 MB de pico, o que pesa no limite de memória do deploy gratuito (1.7).
+
 ## Arquitetura
 ```mermaid
 flowchart LR
