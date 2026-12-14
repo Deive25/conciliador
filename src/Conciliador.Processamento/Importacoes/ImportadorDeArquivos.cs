@@ -23,7 +23,7 @@ public enum DesfechoDaImportacao
 /// <summary>
 /// Importa um arquivo dentro da transação que a fila abriu (ADR 0005): lê com os leitores do 1.2, grava cada linha
 /// válida por <c>COPY</c> binário numa tabela temporária, confere as regras de conjunto em SQL e, sem erro nenhum,
-/// grava nas tabelas finais com <c>INSERT … ON CONFLICT</c>. Nada do arquivo fica na memória: o <c>COPY</c> recebe uma linha por vez.
+/// grava nas tabelas finais, sob uma trava consultiva por tipo, com <c>UPDATE</c> e <c>INSERT</c> (sem <c>ON CONFLICT</c>). Nada do arquivo fica na memória: o <c>COPY</c> recebe uma linha por vez.
 /// </summary>
 public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes, ILogger<ImportadorDeArquivos> log)
 {
@@ -274,13 +274,32 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes, ILogger<Impo
     // ------------------------------------------------------------------ gravação
 
     private async Task<(int Lidas, int Novas, int Atualizadas)> GravarAsync(
-        ConciliadorDbContext banco, string sql, long importacaoId, CancellationToken parada)
+        ConciliadorDbContext banco, SqlDoImportador.SqlDeGravacao sql, long importacaoId, CancellationToken parada)
     {
-        await using var comando = Comando(banco, sql);
-        comando.Parameters.AddWithValue("importacao_id", NpgsqlDbType.Bigint, importacaoId);
-        await using var leitor = await comando.ExecuteReaderAsync(parada);
-        await leitor.ReadAsync(parada);
-        return ((int)leitor.GetInt64(0), (int)leitor.GetInt64(1), (int)leitor.GetInt64(2));
+        // A trava vai antes de tudo: quem chega depois espera aqui e só então vê o que a importação anterior gravou.
+        await using (var trava = Comando(banco, "SELECT pg_advisory_xact_lock(@chave)"))
+        {
+            trava.Parameters.AddWithValue("chave", NpgsqlDbType.Bigint, sql.Chave);
+            await trava.ExecuteNonQueryAsync(parada);
+        }
+
+        (int Lidas, int Novas, int Atualizadas) contagens;
+        await using (var contar = Comando(banco, sql.Contar))
+        {
+            contar.Parameters.AddWithValue("importacao_id", NpgsqlDbType.Bigint, importacaoId);
+            await using var leitor = await contar.ExecuteReaderAsync(parada);
+            await leitor.ReadAsync(parada);
+            contagens = ((int)leitor.GetInt64(0), (int)leitor.GetInt64(1), (int)leitor.GetInt64(2));
+        }
+
+        foreach (var texto in new[] { sql.Atualizar, sql.Inserir })
+        {
+            await using var comando = Comando(banco, texto);
+            comando.Parameters.AddWithValue("importacao_id", NpgsqlDbType.Bigint, importacaoId);
+            await comando.ExecuteNonQueryAsync(parada);
+        }
+
+        return contagens;
     }
 
     // ------------------------------------------------------------------ banco
