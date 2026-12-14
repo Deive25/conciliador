@@ -318,4 +318,50 @@ public class ImportadorTests(FabricaDaApi fabrica)
         Assert.Equal(0, await _fila.ContarAsync("vendas"));
         Assert.Single(fabrica.ArquivosNaPasta());
     }
+
+    /// <summary>
+    /// Duas importações do mesmo tipo, com uma chave em comum, processadas ao mesmo tempo. Um gatilho de teste segura por 1,5 s
+    /// o <c>INSERT</c> da chave comum, para as duas gravações se sobreporem de verdade. Sem a trava consultiva, as duas veem a chave
+    /// como nova, a segunda estoura a unicidade e o trabalho ganha uma tentativa; com a trava, a segunda espera, vê a chave
+    /// gravada e a atualiza.
+    /// </summary>
+    [Theory]
+    [InlineData("vendas")]
+    [InlineData("recebiveis")]
+    public async Task Duas_importacoes_em_paralelo_com_chave_em_comum_concluem_sem_tentativa_e_a_mais_nova_vence(string tipo)
+    {
+        await fabrica.LimparAsync(Parada);
+        var a = await _fila.EnviarAsync(tipo, tipo == "vendas"
+            ? Arquivos.Vendas(Arquivos.Venda("V-1", "10,00"), Arquivos.Venda("V-2", "20,00"))
+            : Arquivos.Recebiveis(Arquivos.Parcela(100, 1, 1, bruto: 1000), Arquivos.Parcela(101, 1, 1, bruto: 2000)));
+        var b = await _fila.EnviarAsync(tipo, tipo == "vendas"
+            ? Arquivos.Vendas(Arquivos.Venda("V-1", "11,00"), Arquivos.Venda("V-3", "30,00"))
+            : Arquivos.Recebiveis(Arquivos.Parcela(100, 1, 1, bruto: 1100), Arquivos.Parcela(102, 1, 1, bruto: 3000)));
+
+        var (tabela, condicao) = tipo == "vendas" ? ("vendas", "NEW.id_venda = 'V-1'") : ("parcelas", "NEW.nsu = 100");
+        await using (await GatilhoDeTeste.CriarAsync(
+            fabrica.ConnectionString, tabela, "INSERT", "PERFORM pg_sleep(1.5);", condicao, Parada))
+        {
+            var processamentos = await Task.WhenAll(
+                Task.Run(() => _fila.ProcessarAsync(), Parada),
+                Task.Run(() => _fila.ProcessarAsync(), Parada));
+            Assert.All(processamentos, Assert.True);
+        }
+
+        foreach (var id in new[] { a, b })
+        {
+            var importacao = await _fila.ImportacaoAsync(id);
+            Assert.Equal(SituacaoDoTrabalho.Concluido, importacao.Trabalho.Situacao);
+            Assert.Equal(0, importacao.Trabalho.Tentativas);
+        }
+
+        Assert.Equal(3, await _fila.ContarAsync(tabela));
+        var (valor, dono) = tipo == "vendas"
+            ? (await _fila.EscalarAsync<decimal>("SELECT valor FROM vendas WHERE id_venda = 'V-1'"),
+               await _fila.EscalarAsync<long>("SELECT importacao_id FROM vendas WHERE id_venda = 'V-1'"))
+            : (await _fila.EscalarAsync<decimal>("SELECT valor_bruto FROM parcelas WHERE nsu = 100 AND parcela = 1"),
+               await _fila.EscalarAsync<long>("SELECT importacao_id FROM parcelas WHERE nsu = 100 AND parcela = 1"));
+        Assert.Equal(11.00m, valor);
+        Assert.Equal(b, dono);
+    }
 }

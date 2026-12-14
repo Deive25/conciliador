@@ -6,6 +6,27 @@ namespace Conciliador.Processamento.Importacoes;
 /// </summary>
 internal static class SqlDoImportador
 {
+    /// <summary>Chave da trava consultiva de quem grava vendas (valor fixo e arbitrário, só não pode se repetir).</summary>
+    public const long ChaveDaTravaDeVendas = 2026_0001;
+
+    /// <summary>Chave da trava consultiva de quem grava parcelas.</summary>
+    public const long ChaveDaTravaDeParcelas = 2026_0002;
+
+    /// <summary>
+    /// Os comandos da gravação de um tipo, na ordem em que rodam, depois de <c>SELECT pg_advisory_xact_lock(Chave)</c>.
+    /// A trava serializa as gravações do mesmo tipo e solta sozinha no <c>COMMIT</c> ou no <c>ROLLBACK</c>. No
+    /// <c>READ COMMITTED</c> cada comando tira um retrato novo, então depois da trava ele já vê o que a importação anterior
+    /// gravou: não há duas gravações vendo a mesma chave como "nova" e, sem corrida, o <c>ON CONFLICT</c> não é preciso
+    /// (ele custava uma sonda no índice por linha). A regra "a mais nova vence" é o <c>importacao_id &lt; @importacao_id</c>.
+    /// <list type="number">
+    /// <item><c>Contar</c>: lidas, novas (a chave não existe) e atualizadas (existe, é de importação mais velha e mudou).
+    /// Sem mudança é o resto: as iguais e as ignoradas (de uma importação mais nova).</item>
+    /// <item><c>Atualizar</c>: regrava as linhas existentes de importação mais velha, mesmo com valores iguais, para a mais nova ficar dona.</item>
+    /// <item><c>Inserir</c>: grava as chaves que ainda não existem.</item>
+    /// </list>
+    /// </summary>
+    public sealed record SqlDeGravacao(long Chave, string Contar, string Atualizar, string Inserir);
+
     public const string CriarTabelaDeErros = """
         CREATE TEMP TABLE erros_do_conjunto (
             linha integer NOT NULL,
@@ -55,41 +76,41 @@ internal static class SqlDoImportador
         """;
 
     /// <summary>
-    /// Grava as vendas e devolve as contagens num comando só. O CTE <c>antes</c> lê o que já existia (no mesmo instantâneo
-    /// do <c>INSERT</c>), e o <c>xmax = 0</c> do <c>RETURNING</c> separa a linha inserida da atualizada: o PostgreSQL 17
-    /// não devolve o valor antigo. As linhas ignoradas (de uma importação mais nova) não voltam no <c>RETURNING</c>.
+    /// A gravação das vendas, em três comandos sob a trava consultiva (ver <see cref="SqlDeGravacao"/>). O <c>ORDER BY</c>
+    /// do <c>INSERT</c> ficou só para a gravação sair em ordem de chave (o índice recebe as chaves em sequência): contra
+    /// <i>deadlock</i> ele não é mais necessário, porque a trava serializa quem grava.
     /// </summary>
-    public const string GravarVendas = """
-        WITH antes AS (
-            SELECT t.id_venda,
-                   (v.data_hora, v.valor, v.forma, v.bandeira, v.parcelas, v.nsu, v.situacao)
-                       IS NOT DISTINCT FROM (t.data_hora, t.valor, t.forma, t.bandeira, t.parcelas, t.nsu, t.situacao) AS igual
+    public static readonly SqlDeGravacao GravarVendas = new(
+        ChaveDaTravaDeVendas,
+        Contar: """
+            SELECT count(*) AS lidas,
+                   count(*) FILTER (WHERE v.id_venda IS NULL) AS novas,
+                   count(*) FILTER (WHERE v.importacao_id < @importacao_id
+                       AND (v.data_hora, v.valor, v.forma, v.bandeira, v.parcelas, v.nsu, v.situacao)
+                           IS DISTINCT FROM (t.data_hora, t.valor, t.forma, t.bandeira, t.parcelas, t.nsu, t.situacao)) AS atualizadas
             FROM vendas_importadas t
             LEFT JOIN vendas v ON v.id_venda = t.id_venda
-        ),
-        gravadas AS (
+            """,
+        Atualizar: """
+            UPDATE vendas v SET
+                data_hora = t.data_hora,
+                valor = t.valor,
+                forma = t.forma,
+                bandeira = t.bandeira,
+                parcelas = t.parcelas,
+                nsu = t.nsu,
+                situacao = t.situacao,
+                importacao_id = @importacao_id
+            FROM vendas_importadas t
+            WHERE v.id_venda = t.id_venda AND v.importacao_id < @importacao_id
+            """,
+        Inserir: """
             INSERT INTO vendas (id_venda, data_hora, valor, forma, bandeira, parcelas, nsu, situacao, importacao_id)
-            SELECT id_venda, data_hora, valor, forma, bandeira, parcelas, nsu, situacao, @importacao_id
-            FROM vendas_importadas
-            ORDER BY id_venda
-            ON CONFLICT (id_venda) DO UPDATE SET
-                data_hora = EXCLUDED.data_hora,
-                valor = EXCLUDED.valor,
-                forma = EXCLUDED.forma,
-                bandeira = EXCLUDED.bandeira,
-                parcelas = EXCLUDED.parcelas,
-                nsu = EXCLUDED.nsu,
-                situacao = EXCLUDED.situacao,
-                importacao_id = EXCLUDED.importacao_id
-            WHERE vendas.importacao_id < EXCLUDED.importacao_id
-            RETURNING id_venda, (xmax = 0) AS nova
-        )
-        SELECT (SELECT count(*) FROM antes) AS lidas,
-               count(*) FILTER (WHERE g.nova) AS novas,
-               count(*) FILTER (WHERE NOT g.nova AND NOT a.igual) AS atualizadas
-        FROM gravadas g
-        JOIN antes a ON a.id_venda = g.id_venda
-        """;
+            SELECT t.id_venda, t.data_hora, t.valor, t.forma, t.bandeira, t.parcelas, t.nsu, t.situacao, @importacao_id
+            FROM vendas_importadas t
+            WHERE NOT EXISTS (SELECT 1 FROM vendas v WHERE v.id_venda = t.id_venda)
+            ORDER BY t.id_venda
+            """);
 
     // ------------------------------------------------------------- parcelas
 
@@ -180,44 +201,44 @@ internal static class SqlDoImportador
         """;
 
     /// <summary>Igual ao das vendas, com a chave (nsu, parcela). Ver <see cref="GravarVendas"/>.</summary>
-    public const string GravarParcelas = """
-        WITH antes AS (
-            SELECT t.nsu, t.parcela,
-                   (p.autorizacao, p.data_hora_venda, p.bandeira, p.modalidade, p.total_parcelas, p.final_cartao,
-                    p.valor_bruto, p.taxa, p.valor_liquido, p.data_pagamento, p.situacao)
-                       IS NOT DISTINCT FROM
-                   (t.autorizacao, t.data_hora_venda, t.bandeira, t.modalidade, t.total_parcelas, t.final_cartao,
-                    t.valor_bruto, t.taxa, t.valor_liquido, t.data_pagamento, t.situacao) AS igual
+    public static readonly SqlDeGravacao GravarParcelas = new(
+        ChaveDaTravaDeParcelas,
+        Contar: """
+            SELECT count(*) AS lidas,
+                   count(*) FILTER (WHERE p.nsu IS NULL) AS novas,
+                   count(*) FILTER (WHERE p.importacao_id < @importacao_id
+                       AND (p.autorizacao, p.data_hora_venda, p.bandeira, p.modalidade, p.total_parcelas, p.final_cartao,
+                            p.valor_bruto, p.taxa, p.valor_liquido, p.data_pagamento, p.situacao)
+                           IS DISTINCT FROM
+                           (t.autorizacao, t.data_hora_venda, t.bandeira, t.modalidade, t.total_parcelas, t.final_cartao,
+                            t.valor_bruto, t.taxa, t.valor_liquido, t.data_pagamento, t.situacao)) AS atualizadas
             FROM parcelas_importadas t
             LEFT JOIN parcelas p ON p.nsu = t.nsu AND p.parcela = t.parcela
-        ),
-        gravadas AS (
+            """,
+        Atualizar: """
+            UPDATE parcelas p SET
+                autorizacao = t.autorizacao,
+                data_hora_venda = t.data_hora_venda,
+                bandeira = t.bandeira,
+                modalidade = t.modalidade,
+                total_parcelas = t.total_parcelas,
+                final_cartao = t.final_cartao,
+                valor_bruto = t.valor_bruto,
+                taxa = t.taxa,
+                valor_liquido = t.valor_liquido,
+                data_pagamento = t.data_pagamento,
+                situacao = t.situacao,
+                importacao_id = @importacao_id
+            FROM parcelas_importadas t
+            WHERE p.nsu = t.nsu AND p.parcela = t.parcela AND p.importacao_id < @importacao_id
+            """,
+        Inserir: """
             INSERT INTO parcelas (nsu, parcela, autorizacao, data_hora_venda, bandeira, modalidade, total_parcelas,
                                   final_cartao, valor_bruto, taxa, valor_liquido, data_pagamento, situacao, importacao_id)
-            SELECT nsu, parcela, autorizacao, data_hora_venda, bandeira, modalidade, total_parcelas,
-                   final_cartao, valor_bruto, taxa, valor_liquido, data_pagamento, situacao, @importacao_id
-            FROM parcelas_importadas
-            ORDER BY nsu, parcela
-            ON CONFLICT (nsu, parcela) DO UPDATE SET
-                autorizacao = EXCLUDED.autorizacao,
-                data_hora_venda = EXCLUDED.data_hora_venda,
-                bandeira = EXCLUDED.bandeira,
-                modalidade = EXCLUDED.modalidade,
-                total_parcelas = EXCLUDED.total_parcelas,
-                final_cartao = EXCLUDED.final_cartao,
-                valor_bruto = EXCLUDED.valor_bruto,
-                taxa = EXCLUDED.taxa,
-                valor_liquido = EXCLUDED.valor_liquido,
-                data_pagamento = EXCLUDED.data_pagamento,
-                situacao = EXCLUDED.situacao,
-                importacao_id = EXCLUDED.importacao_id
-            WHERE parcelas.importacao_id < EXCLUDED.importacao_id
-            RETURNING nsu, parcela, (xmax = 0) AS nova
-        )
-        SELECT (SELECT count(*) FROM antes) AS lidas,
-               count(*) FILTER (WHERE g.nova) AS novas,
-               count(*) FILTER (WHERE NOT g.nova AND NOT a.igual) AS atualizadas
-        FROM gravadas g
-        JOIN antes a ON a.nsu = g.nsu AND a.parcela = g.parcela
-        """;
+            SELECT t.nsu, t.parcela, t.autorizacao, t.data_hora_venda, t.bandeira, t.modalidade, t.total_parcelas,
+                   t.final_cartao, t.valor_bruto, t.taxa, t.valor_liquido, t.data_pagamento, t.situacao, @importacao_id
+            FROM parcelas_importadas t
+            WHERE NOT EXISTS (SELECT 1 FROM parcelas p WHERE p.nsu = t.nsu AND p.parcela = t.parcela)
+            ORDER BY t.nsu, t.parcela
+            """);
 }

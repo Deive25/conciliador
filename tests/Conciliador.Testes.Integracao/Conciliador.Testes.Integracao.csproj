@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Conciliador.Api\Conciliador.Api.csproj" />
+    <ProjectReference Include="..\..\ferramentas\Conciliador.Medicao\Conciliador.Medicao.csproj" />
     <!-- O Worker não é referenciado como código: só é compilado antes, para o teste de subida rodá-lo como processo. -->
     <ProjectReference Include="..\..\src\Conciliador.Worker\Conciliador.Worker.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
