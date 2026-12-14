@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!--
+      A mesma coleta de lixo do Worker, que é a de estação de trabalho: o runtimeconfig dele não liga a de servidor.
+      Fica explícito aqui para a medição de memória não mudar se o padrão do SDK mudar.
+    -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Conciliador.Processamento\Conciliador.Processamento.csproj" />
+  </ItemGroup>
+</Project>

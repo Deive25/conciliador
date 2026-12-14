@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/ferramentas/">
+    <Project Path="ferramentas/Conciliador.Medicao/Conciliador.Medicao.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Conciliador.Api/Conciliador.Api.csproj" />
     <Project Path="src/Conciliador.Dominio/Conciliador.Dominio.csproj" />
