@@ -1,5 +1,7 @@
 # 0005. Fila no PostgreSQL e importação com `COPY`
 
+Atualizado pelo ADR 0010: a gravação deixou o `ON CONFLICT`.
+
 Status: aceita · Incremento 1.3, parte 2 · 2026-12-07
 
 ## Contexto
