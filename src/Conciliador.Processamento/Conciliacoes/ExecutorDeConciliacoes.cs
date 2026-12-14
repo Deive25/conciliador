@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Conciliador.Dominio.Conciliacoes;
@@ -9,14 +10,16 @@ using Conciliador.Processamento.Contratos;
 using Conciliador.Processamento.Dados;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Conciliador.Processamento.Conciliacoes;
 
 /// <summary>
 /// Roda uma conciliação: lê o período num retrato do banco, chama o domínio e grava as divergências e o resumo no
-/// contexto do trabalho (o <c>SaveChanges</c> e o <c>COMMIT</c> são da fila). Plano do 1.4, decisão 10.
+/// contexto do trabalho (o <c>COMMIT</c> é da fila; o <c>SaveChanges</c> das divergências é daqui, para medir a gravação).
+/// Plano do 1.4, decisão 10, e do 1.6, decisão 7.
 /// </summary>
-public sealed class ExecutorDeConciliacoes(IServiceScopeFactory escopos)
+public sealed class ExecutorDeConciliacoes(IServiceScopeFactory escopos, ILogger<ExecutorDeConciliacoes> log)
 {
     /// <summary>
     /// As opções do JSON gravado em <c>jsonb</c> e devolvido pela API: nomes em camelCase, enums como texto
@@ -30,9 +33,14 @@ public sealed class ExecutorDeConciliacoes(IServiceScopeFactory escopos)
     public async Task ExecutarAsync(ConciliadorDbContext banco, ConciliacaoGravada conciliacao, CancellationToken parada)
     {
         var periodo = new Periodo(conciliacao.De, conciliacao.Ate);
+        var cronometro = Stopwatch.StartNew();
         var (vendas, parcelas, contrato) = await LerRetratoAsync(periodo, parada);
+        var leituraMs = cronometro.ElapsedMilliseconds;
+        cronometro.Restart();
 
         var resultado = Conciliacao.Executar(periodo, vendas, parcelas, contrato, ToleranciasDoCasamento.Padrao);
+        var casamentoMs = cronometro.ElapsedMilliseconds;
+        cronometro.Restart();
 
         // O detalhe é serializado como object: assim o System.Text.Json usa o tipo concreto (DetalheTaxaDiferente...).
         banco.Divergencias.AddRange(resultado.Divergencias.Select(d => new DivergenciaGravada
@@ -46,6 +54,12 @@ public sealed class ExecutorDeConciliacoes(IServiceScopeFactory escopos)
             Detalhe = d.Detalhe is null ? null : JsonSerializer.Serialize<object>(d.Detalhe, OpcoesDoJson),
         }));
         conciliacao.Resumo = JsonSerializer.Serialize(resultado.Resumo, OpcoesDoJson);
+        await banco.SaveChangesAsync(parada);
+
+        log.LogInformation(
+            "Conciliação {ConciliacaoId}: {Vendas} vendas e {Parcelas} parcelas lidas, {Divergencias} divergências; "
+            + "leitura do retrato em {LeituraMs} ms, casamento em {CasamentoMs} ms, gravação em {GravacaoMs} ms.",
+            conciliacao.Id, vendas.Count, parcelas.Count, resultado.Divergencias.Count, leituraMs, casamentoMs, cronometro.ElapsedMilliseconds);
     }
 
     /// <summary>

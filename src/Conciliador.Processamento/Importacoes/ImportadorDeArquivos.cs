@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using Conciliador.Dominio.Leitura;
 using Conciliador.Dominio.Recebiveis;
 using Conciliador.Dominio.Vendas;
 using Conciliador.Processamento.Dados;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -23,7 +25,7 @@ public enum DesfechoDaImportacao
 /// válida por <c>COPY</c> binário numa tabela temporária, confere as regras de conjunto em SQL e, sem erro nenhum,
 /// grava nas tabelas finais com <c>INSERT … ON CONFLICT</c>. Nada do arquivo fica na memória: o <c>COPY</c> recebe uma linha por vez.
 /// </summary>
-public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
+public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes, ILogger<ImportadorDeArquivos> log)
 {
     private const int MaximoDeErros = 100;
 
@@ -58,12 +60,18 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
         var erros = new ColetorDeErros();
         var validas = 0;
 
+        // O tempo de cada etapa vai para o log, numa linha por importação: é a evidência de onde o tempo é gasto.
+        var cronometro = Stopwatch.StartNew();
+
         await using (var arquivo = AbrirArquivo(importacao))
         {
             validas = tipo == TipoDeImportacao.Vendas
                 ? await CopiarVendasAsync(banco, arquivo, erros, parada)
                 : await CopiarParcelasAsync(banco, arquivo, erros, parada);
         }
+
+        var leituraMs = cronometro.ElapsedMilliseconds;
+        cronometro.Restart();
 
         // Sem nenhuma linha e sem nenhum erro, só havia o cabeçalho.
         if (validas == 0 && erros.Total == 0)
@@ -79,12 +87,16 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
             await ConferirRegrasDeConjuntoAsync(banco, tipo, erros, parada);
         }
 
+        var regrasMs = cronometro.ElapsedMilliseconds;
+        cronometro.Restart();
+
         if (erros.Total > 0)
         {
             importacao.Falhou = true;
             importacao.TotalErros = erros.Total;
             importacao.Erros.AddRange(erros.Guardados);
             await banco.SaveChangesAsync(parada);
+            RegistrarTempos(importacao.Id, validas, leituraMs, regrasMs, cronometro.ElapsedMilliseconds);
             return DesfechoDaImportacao.RecusadaPorErros;
         }
 
@@ -97,8 +109,14 @@ public sealed class ImportadorDeArquivos(OpcoesDeImportacao opcoes)
         importacao.Atualizadas = atualizadas;
         importacao.SemMudanca = lidas - novas - atualizadas;
         await banco.SaveChangesAsync(parada);
+        RegistrarTempos(importacao.Id, validas, leituraMs, regrasMs, cronometro.ElapsedMilliseconds);
         return DesfechoDaImportacao.Concluida;
     }
+
+    private void RegistrarTempos(long importacaoId, int linhas, long leituraMs, long regrasMs, long gravacaoMs) =>
+        log.LogInformation(
+            "Importação {ImportacaoId}: {Linhas} linhas; leitura e COPY em {LeituraMs} ms, regras de conjunto em {RegrasMs} ms, gravação em {GravacaoMs} ms.",
+            importacaoId, linhas, leituraMs, regrasMs, gravacaoMs);
 
     private FileStream AbrirArquivo(Importacao importacao)
     {

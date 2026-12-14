@@ -1,5 +1,6 @@
+using Conciliador.Medicao.Execucao;
 using Conciliador.Medicao.Gerador;
-using Conciliador.Dominio.Conciliacoes;
+using System.Text;
 
 namespace Conciliador.Medicao;
 
@@ -12,26 +13,31 @@ internal static class Programa
 {
     private const string Ajuda = """
         Uso:
+          medir [--repeticoes 3] [--semente 42] [--parcelas-a 1000000] [--vendas-b 100000] [--parcelas-b 150000]
+              Mede a importação de 1 milhão de parcelas (A) e a conciliação do mês (B), cada repetição num PostgreSQL novo.
+              Precisa de Docker e de compilação em Release: dotnet run -c Release --project ferramentas/Conciliador.Medicao
           gerar --pasta P [--vendas 100000] [--parcelas 150000] [--semente 42] [--mes 2026-11]
               Escreve vendas.csv, recebiveis.csv, gabarito.csv e resumo-esperado.json em P.
         """;
 
-    private static Task<int> Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
         try
         {
+            Console.OutputEncoding = Encoding.UTF8;
             var argumentos = Argumentos.Ler(args);
-            return Task.FromResult(argumentos.Comando switch
+            return argumentos.Comando switch
             {
                 "gerar" => Gerar(argumentos),
+                "medir" => await Medir(argumentos),
                 "ajuda" => Mostrar(Ajuda),
                 _ => throw new ArgumentException($"Comando desconhecido: {argumentos.Comando}.\n{Ajuda}"),
-            });
+            };
         }
         catch (ArgumentException erro)
         {
             Console.Error.WriteLine(erro.Message);
-            return Task.FromResult(3);
+            return 3;
         }
     }
 
@@ -39,6 +45,32 @@ internal static class Programa
     {
         Console.WriteLine(texto);
         return 0;
+    }
+
+    private static async Task<int> Medir(Argumentos argumentos)
+    {
+#if DEBUG
+        _ = argumentos;
+        await Console.Error.WriteLineAsync("Esta compilação é Debug, e os números não valem. Rode com -c Release: dotnet run -c Release --project ferramentas/Conciliador.Medicao");
+        return 2;
+#else
+        argumentos.ExigirSoConhecidas("repeticoes", "semente", "parcelas-a", "vendas-b", "parcelas-b");
+        var padrao = new OpcoesDaMedicao();
+        var opcoes = new OpcoesDaMedicao
+        {
+            Repeticoes = argumentos.Inteiro("repeticoes", padrao.Repeticoes),
+            Semente = argumentos.Inteiro("semente", padrao.Semente),
+            ParcelasDoCenarioA = argumentos.Inteiro("parcelas-a", padrao.ParcelasDoCenarioA),
+            VendasDoCenarioB = argumentos.Inteiro("vendas-b", padrao.VendasDoCenarioB),
+            ParcelasDoCenarioB = argumentos.Inteiro("parcelas-b", padrao.ParcelasDoCenarioB),
+        };
+        if (opcoes.Repeticoes < 1)
+        {
+            throw new ArgumentException("--repeticoes deve ser ao menos 1.");
+        }
+
+        return await ExecutorDaMedicao.ExecutarAsync(opcoes, Metas.Padrao, Console.Out, Console.Error, CancellationToken.None);
+#endif
     }
 
     private static int Gerar(Argumentos argumentos)
